@@ -1,5 +1,4 @@
 import {sprite} from './art.js'
-import {landscape} from './meadow.js'
 import {icon} from './icons.js'
 
 type Item={id:string,base:string,name:string,slot:number,color:string,info:string}
@@ -10,6 +9,16 @@ type Config={url:string,model:string,online:boolean,separate:boolean,visionUrl:s
 type State={hp:number,mp:number,name:string,gender:string,photo:string,method:string,look:Look,items:Item[],equipped:(string|null)[],logs:Log[],settings:Config,money:number,daily:number,left:number,date:string}
 type Chat={hp?:number,mp?:number,reply:string,events?:string[]}
 type ResponseData={state:State,rev:number,hasKey:boolean,hasVisionKey:boolean,error?:string,notice?:string,chat?:Chat}
+type StartMode='resume'|'new'|'import'
+declare global {
+  interface Window {
+    pixelJournal?:{
+      open(mode:StartMode):Promise<{ready:boolean,error?:string}>
+      request(action?:object):Promise<ResponseData>
+    }
+  }
+}
+const desktop=window.pixelJournal
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T
 const input=(id:string)=>$<HTMLInputElement>(id)
 const val=(id:string)=>input(id).value.trim()
@@ -46,14 +55,18 @@ function show(title:string,body:string){
   modal.scrollTop=0
 }
 function finish(text=''){modal.close();if(text)notify(text)}
-const inventory=()=>[...presets,...state.items]
-function equipped(){return state.equipped.map(id=>inventory().find(item=>item.id===id))}
+let inventory:Item[]=[],equipped:(Item|undefined)[]=[]
 function paint(){
-  if(!state)return
-  sprite(actor,direction*45,frame,state,equipped())
+  if(!state){
+    if(!$('welcome').hidden)sprite($('traveler'),45,frame,
+      {look:{hair:'short',hairColor:'#77452d',face:'round',skin:'#ffc68d',beard:false},hp:70,mp:70},
+      [null,null,presets[4],presets[6],presets[8],presets[10]])
+    return
+  }
+  sprite(actor,direction*45,frame,state,equipped)
   $('direction').textContent=['正面','右前','右侧','右后','背面','左后','左侧','左前'][direction]
 }
-function paintGame(){
+function paintGame(previous?:State){
   $('name').textContent=state.name
   $('mode').textContent=state.settings.online?'AI 模式':'离线模式'
   $('setup').textContent=state.method?'状态详情':'初始评估'
@@ -61,7 +74,10 @@ function paintGame(){
     $(stat).style.width=state[stat]+'%';$(stat+'Num').textContent=String(state[stat])
   }
   $('mood').textContent=(state.hp<40?'疲惫':state.hp>=80?'活力':'平稳')+' · '+(state.mp<40?'低落':state.mp>=65?'愉快':'平静')
-  const icons=equipped().map((it,i)=>{
+  // Resolve gear once per state update, not on every animation frame.
+  inventory=[...presets,...state.items]
+  equipped=state.equipped.map(id=>inventory.find(item=>item.id===id))
+  const icons=equipped.map((it,i)=>{
     const item=it||presets[i*2]
     return `<button class="slot ${it?'':'empty'}" data-act="slot" data-key="${i}" title="${esc(it?.name||'选择装备')}">${icon(item.base,item.color)}${slots[i]}</button>`
   })
@@ -72,20 +88,29 @@ function paintGame(){
   const logs=state.logs
   const count=logs.filter(outstanding).length
   $('history').textContent='历史记录'+(count?' · '+count+' 待处理':'')
-  $('recent').innerHTML=logs.length?eventHTML(logs.at(-1)!):''
+  // A refresh on focus must not reset the user's pending checkbox choices.
+  const latest=logs.at(-1)
+  if(!previous||latest?.ticket!==previous.logs.at(-1)?.ticket){
+    $('recent').innerHTML=latest?eventHTML(latest):''
+    revealPrompt()
+  }
   if(!profile.hidden){
     $('balance').textContent='¥ '+cash(state.money)
     $('available').textContent=clock(state.left)
     if(input('money').dataset.old===val('money'))input('money').dataset.old=input('money').value=cash(state.money)
   }
 }
+async function webRequest(action?:object):Promise<ResponseData>{
+  const response=await fetch('/api',action?{method:'POST',headers:{'Content-Type':'application/json','X-Local-App':'journal'},body:JSON.stringify(action)}:{})
+  return response.json()
+}
 async function request(type?:string,data:object={}):Promise<ResponseData>{
-  const response=await fetch('/api',type?{method:'POST',headers:{'Content-Type':'application/json','X-Local-App':'journal'},body:JSON.stringify({type,rev,...data})}:{})
-  const result:ResponseData=await response.json()
+  const action=type?{type,rev,...data}:undefined
+  const result=desktop?await desktop.request(action):await webRequest(action)
   if(result.error)throw Error(result.error)
   const last=state
   state=result.state;rev=result.rev;hasKey=result.hasKey;hasVisionKey=result.hasVisionKey
-  paintGame()
+  paintGame(last)
   if(last&&type&&(last.hp!==state.hp||last.mp!==state.mp)){
     const delta=document.createElement('div')
     delta.className='delta'
@@ -130,11 +155,11 @@ function openProfile(open:boolean){
     canvas.getContext('2d')!.drawImage(image,0,0,canvas.width,canvas.height);image.close()
     photo=canvas.toDataURL('image/jpeg',.84);preview()
   })
-  if(matchMedia('(max-width:760px)').matches)profile.scrollIntoView({block:'nearest'})
+  if(!desktop&&matchMedia('(max-width:760px)').matches)profile.scrollIntoView({block:'nearest'})
 }
 function preview(){
   $('preview').innerHTML=photo?`<img class="portrait" alt="个人照片" src="${photo}">`:'<canvas width="56" height="58" class="portrait" id="portrait"></canvas>'
-  if(!photo)sprite($('portrait'),45,0,state,equipped())
+  if(!photo)sprite($('portrait'),45,0,state,equipped)
 }
 function appearance(){
  const a=state.look
@@ -144,16 +169,16 @@ function appearance(){
  <div class="line">${field('发色','hairColor',a.hairColor,'color')}${field('肤色','skin',a.skin,'color')}</div>
  ${toggle('胡须','beard',a.beard)}
  ${button('saveLook','保存外观','','primary')}`)
- const refresh=()=>sprite($('avatar'),45,0,{...state,look:readLook()},equipped())
+ const refresh=()=>sprite($('avatar'),45,0,{...state,look:readLook()},equipped)
  $('body').querySelectorAll('input,select').forEach(el=>el.addEventListener('input',refresh));refresh()
 }
 const readLook=()=>({hair:val('hair'),face:val('face'),skin:val('skin'),hairColor:val('hairColor'),beard:checked('beard')})
 function wardrobe(i:number){
  slot=i
- const current=equipped()[i]
+ const current=equipped[i]
  show('装备库 · '+slots[i],`<div class="picks">${slots.map((v,n)=>button('slot',v,String(n),n===i?'mini chosen':'plain')).join('')}</div>
  <div class="rule">当前装备　<b>${esc(current?.name||'未装备')}</b> <small>${esc(current?.info)}</small></div>
- <div class="picks">${inventory().filter(t=>t.slot===i).map(t=>button('wear',icon(t.base,t.color)+esc(t.name),t.id,'pick '+(current?.id===t.id?'chosen':''))).join('')}</div>
+ <div class="picks">${inventory.filter(t=>t.slot===i).map(t=>button('wear',icon(t.base,t.color)+esc(t.name),t.id,'pick '+(current?.id===t.id?'chosen':''))).join('')}</div>
  <div class="row">${button('wear','卸下装备')}${button('custom','＋ 自定义','','primary')}</div>`)
 }
 function custom(){
@@ -224,17 +249,27 @@ function historyView(){
  show('历史记录',list.map(l=>eventHTML(l,'history')).join('')||'<p>还没有记录。写下今天的第一件事吧。</p>')
 }
 function askSetup(){show('连接 AI',`<p>请先配置可用的接口和模型。离线时仍可使用问卷、预设人物和手动调整外观。</p>`+button('settings','打开接口设置','','primary'))}
+function revealPrompt(){
+  if(!desktop||$('writer').hidden)return
+  const recent=$('recent')
+  recent.scrollTop=recent.querySelector<HTMLElement>('.prompt')?.offsetTop??0
+}
+function setWriter(open:boolean){
+  $('writer').hidden=!open
+  $('fold').textContent=open?'−':'+'
+  $('fold').setAttribute('aria-label',open?'收起日志':'展开日志')
+  $('logToggle').setAttribute('aria-expanded',String(open))
+  if(open&&desktop){
+    revealPrompt()
+    input('message').focus({preventScroll:true})
+  }
+}
 async function act(b:HTMLButtonElement){
  const key=b.dataset.key||''
  switch(b.dataset.act){
   case 'close':finish();break
   case 'prev':case 'next':direction=(direction+(b.dataset.act==='prev'?7:1))%8;paint();break
-  case 'toggle':{
-   const closed=$('writer').hidden=!$('writer').hidden
-   $('fold').textContent=closed?'+':'−'
-   $('fold').setAttribute('aria-label',closed?'展开日志':'收起日志')
-   $('logToggle').setAttribute('aria-expanded',String(!closed));break
-  }
+  case 'toggle':setWriter($('writer').hidden);break
   case 'profile':openProfile(profile.hidden);break
   case 'removePhoto':photo='';input('file').value='';preview();break
   case 'saveProfile':
@@ -316,7 +351,7 @@ $('entry').addEventListener('submit',e=>{
   try{
    await request('log',{text,id})
    el.value=''
-   $('entry').scrollIntoView({block:'nearest'})
+   if(!desktop)$('entry').scrollIntoView({block:'nearest'})
   }finally{button.disabled=false;el.readOnly=false}
  })
 })
@@ -330,12 +365,9 @@ actor.onpointermove=e=>{
  direction=((start[1]+Math.round((e.clientX-start[0])/38))%8+8)%8;paint()
 }
 actor.onlostpointercapture=()=>start=null
-function scene(){landscape($('world'))}
-scene()
-window.addEventListener('resize',scene)
 setInterval(()=>{if(!document.hidden&&!matchMedia('(prefers-reduced-motion: reduce)').matches){frame++;paint()}},120)
 function sync(){
- if(!busy&&!modal.open&&!document.hidden)void run(async()=>{await request()})
+ if(!busy&&(state||location.protocol!=='pixel:')&&!modal.open&&!document.hidden)void run(async()=>{await request()})
 }
 modal.addEventListener('close',()=>{
   if(!modal.open)$('body').replaceChildren()
@@ -343,4 +375,53 @@ modal.addEventListener('close',()=>{
 document.addEventListener('visibilitychange',sync)
 window.addEventListener('focus',sync)
 setInterval(sync,60000)
-sync()
+async function startDesktop(mode:StartMode){
+  if(busy)return
+  busy=true
+  const buttons=$('welcome').querySelectorAll<HTMLButtonElement>('.choices button')
+  buttons.forEach(b=>b.disabled=true)
+  $('saveError').hidden=true
+  let retry=mode==='resume'
+  try{
+    if(!desktop)throw Error('应用未能加载，请重新启动或检查安装文件。')
+    const opened=await desktop.open(mode)
+    if(opened.error)throw Error(opened.error)
+    if(opened.ready){
+      retry=true
+      await request()
+      $('welcome').hidden=true
+      $('settings').before($('windowControls'))
+      $('windows').hidden=false
+      if(mode==='new')status()
+      else if(mode==='import')notify('存档已导入，AI 设置已清空')
+      return
+    }
+    retry=false
+  }catch(e){
+    $('saveError').textContent=e instanceof Error?e.message:'无法打开存档，请重试。'
+    $('saveError').hidden=false
+  }finally{
+    busy=false
+    buttons.forEach(b=>b.disabled=false)
+  }
+  $('createSave').hidden=$('importSave').hidden=$('saveHint').hidden=retry
+  $('retryOpen').hidden=!retry
+  $('welcome').hidden=false
+  paint()
+}
+if(location.protocol==='pixel:'){
+  document.documentElement.classList.add('desktop')
+  $('world').remove()
+  $('windows').hidden=true
+  setWriter(false)
+  $('createSave').onclick=()=>startDesktop('new')
+  $('importSave').onclick=()=>startDesktop('import')
+  $('retryOpen').onclick=()=>startDesktop('resume')
+  void startDesktop('resume')
+}else{
+  const {landscape}=await import('./meadow.js')
+  const scene=()=>landscape($('world'))
+  scene()
+  window.addEventListener('resize',scene)
+  void run(async()=>{await request()})
+}

@@ -10,6 +10,28 @@
 <body>
 <canvas id="world" aria-hidden="true"></canvas>
 <main>
+ <section id="welcome" class="frame" aria-labelledby="welcomeTitle" hidden>
+  <header><h1><i data-icon="leaf"></i>像素小记</h1>
+   <div id="windowControls">
+    <button id="minimize" aria-label="最小化" title="最小化">−</button>
+    <button id="closeWindow" aria-label="关闭窗口" title="关闭窗口">×</button>
+   </div>
+   <span>本地存档</span>
+  </header>
+  <div class="intro">
+   <canvas id="traveler" width="56" height="58" aria-hidden="true"></canvas>
+   <div><h2 id="welcomeTitle">你好，冒险者！</h2>
+    <p>记下每天的经历，看看角色的体力和心情如何变化。</p>
+   </div>
+  </div>
+  <div class="choices">
+   <button class="primary" id="createSave"><i data-icon="pen"></i>新建存档</button>
+   <button class="plain" id="importSave"><i data-icon="journal"></i>导入旧存档</button>
+   <button class="plain" id="retryOpen" hidden>重新打开存档</button>
+  </div>
+  <p id="saveHint">导入前请先关闭旧版，再选择 SQLite 存档文件。<br>原文件会保留，AI 接口需重新设置。</p>
+  <p id="saveError" role="alert" hidden></p>
+ </section>
  <div id="windows">
   <div class="pair">
    <section class="frame hero" aria-label="角色状态">

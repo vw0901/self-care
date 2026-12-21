@@ -1,9 +1,54 @@
 {
-  "name":"pixel-journal",
-  "version":"0.1.0",
-  "private":true,
-  "type":"module",
-  "engines":{"node":">=24.12"},
-  "scripts":{"start":"node server.js","test":"node --test test/*.test.js","check":"tsc -p tsconfig.json"},
-  "devDependencies":{"typescript":"5.9.3"}
+  "name": "pixel-journal",
+  "productName": "像素小记",
+  "description": "用日常记录陪伴像素角色成长的离线桌面日记",
+  "main": "desktop/main.js",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "build": "tsc -p tsconfig.json --noEmit false --outDir dist",
+    "desktop": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never",
+    "test": "node --test test/*.test.js",
+    "test:desktop": "npm run build && node test/desktop-smoke.js",
+    "check": "tsc -p tsconfig.json",
+    "verify": "npm run check && npm test && npm run test:desktop"
+  },
+  "build": {
+    "appId": "app.pixeljournal.desktop",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "desktop/{main.js,preload.cjs,storage.js,icon.png}",
+      "service.js",
+      "journal.js",
+      "ai.js",
+      "web/{index.html,styles.css}",
+      "dist/{main,art,icons}.js"
+    ],
+    "win": {
+      "icon": "desktop/icon.png",
+      "target": "nsis"
+    },
+    "nsis": {
+      "artifactName": "${productName}-${version}-Setup-${arch}.${ext}",
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
+    }
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "typescript": "5.9.3"
+  }
 }
