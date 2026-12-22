@@ -1,9 +1,12 @@
+import {studio, type Candidate, type Material} from './studio.js'
 import {sprite} from './art.js'
 import {icon} from './icons.js'
-import {slots, presets} from './catalog.js'
+import {slots, presets, features, looks, defaultLook, defaultEquipment, resolveOutfit, ways, collision} from './catalog.js'
 
-type Item = {id: string, base: string, name: string, slot: number, color: string, info: string}
-type Look = {hair: string, hairColor: string, skin: string, face: string, beard: boolean}
+export type Item = {material?:string, id: string, base: string, name: string, slot: string, color: string, info: string}
+type Look = typeof defaultLook
+type Slot = keyof typeof slots
+const slotKeys = Object.keys(slots) as Slot[]
 type Fact = {id: string, summary: string, match: string, state: string}
 type Log = {
   id: string
@@ -19,8 +22,9 @@ type Log = {
   spent: number
   ticket: string
 }
-type Config = {url: string, model: string, online: boolean, separate: boolean, visionUrl: string, visionModel: string}
-type State = {
+type Config = {visionEnabled:boolean, imageEnabled:boolean, imageSeparate:boolean, imageUrl:string, imageModel:string, url: string, model: string, online: boolean, separate: boolean, visionUrl: string, visionModel: string}
+export type State = {
+  parts?: Record<string,string>
   hp: number
   mp: number
   name: string
@@ -29,7 +33,8 @@ type State = {
   method: string
   look: Look
   items: Item[]
-  equipped: (string | null)[]
+  equipped: Record<Slot, string | null>
+  wear?: Record<string,number>
   logs: Log[]
   settings: Config
   money: number
@@ -43,6 +48,12 @@ type ResponseData = {
   rev: number
   hasKey: boolean
   hasVisionKey: boolean
+  hasImageKey: boolean
+  material?: Material
+  materials?: Material[]
+  rejected?: string
+  candidate?: Candidate
+  status?: number
   error?: string
   notice?: string
   chat?: Chat
@@ -51,7 +62,7 @@ type StartMode = 'resume' | 'new' | 'import'
 
 declare global {
   interface Window {
-    pixelJournal?: {
+    pixelJournal: {
       open(mode: StartMode): Promise<{ready: boolean, error?: string}>
       request(action?: object): Promise<ResponseData>
     }
@@ -60,7 +71,6 @@ declare global {
 
 const desktop = window.pixelJournal
 const isPanel = location.search === '?tools'
-const updates = desktop ? null : new BroadcastChannel('pixel-journal')
 const directions = ['正面', '右前', '右侧', '右后', '背面', '左后', '左侧', '左前']
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -84,10 +94,10 @@ const toggle = (label: string, id: string, on: boolean) =>
   `<label><input type="checkbox" id="${id}" ${on ? 'checked' : ''}>${label}</label>`
 const choose = (label: string, id: string, value: string, options: string[][]) =>
   `<label>${label}<select id="${id}">${options.map(([v, t]) =>
-    `<option value="${v}" ${v === value ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`
+    `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`
 
-let state: State, rev = -1, busy = false, hasKey = false, hasVisionKey = false
-let direction = 1, frame = 0, slot = 0, photo = '', toastTimer = 0
+let state: State, rev = -1, busy = false, hasKey = false, hasVisionKey = false, hasImageKey = false
+let direction = 1, frame = 0, slot: Slot = 'hat', photo = '', toastTimer = 0
 let messages: {bot: boolean, text: string}[] = [], rating: Chat | undefined
 const modal = $<HTMLDialogElement>('modal')
 const actor = $<HTMLCanvasElement>('actor')
@@ -112,23 +122,37 @@ function show(title: string, body: string) {
 }
 
 function finish(text = '') {
+  if (isPanel) sendPreview(null)
+  fitting = false
   modal.close()
   if (text) notify(text)
 }
 
-let inventory: Item[] = [], equipped: (Item | undefined)[] = []
+const textures = new Map<string,string[]>()
+async function loadTextures(ids: (string|undefined)[]) {
+  await Promise.all([...new Set(ids)].map(async id => {
+    if(!id || textures.has(id)) return
+    const result = await desktop.request({type:'materialGet',id,rev})
+    if(result.material) textures.set(id,result.material.tiles)
+  }))
+}
+let inventory: Item[] = [], equipped: Record<string, Item | undefined> = {}
 
 function paint() {
   if (isPanel) return
   if (!state) {
     if (!$('welcome').hidden) {
       sprite($('traveler'), 45, frame,
-        {look: {hair: 'short', hairColor: '#77452d', face: 'round', skin: '#ffc68d', beard: false}, hp: 70, mp: 70},
-        [null, null, presets[4], presets[6], presets[8], presets[10]])
+        {look: defaultLook, hp: 70, mp: 70},
+        resolveOutfit({...defaultEquipment, hand:'book'}, presets))
     }
     return
   }
-  sprite(actor, direction * 45, frame, state, equipped)
+  $('trying').hidden = !previewState
+  const shown = {...state, look:previewState?.look ?? state.look, parts:previewState?.parts ?? state.parts, textures}
+  const items = previewState?.items ? inventory.concat(previewState.items) : inventory
+  sprite(actor, direction * 45, frame, shown, previewState ?
+    resolveOutfit(previewState.equipped,items,previewState.wear) : equipped)
   $('direction').textContent = directions[direction]
 }
 
@@ -144,11 +168,17 @@ function paintGame(previous?: State) {
     ' · ' + (state.mp < 40 ? '低落' : state.mp >= 65 ? '愉快' : '平静')
   // Resolve gear once per state update, not on every animation frame.
   inventory = [...presets, ...state.items]
-  equipped = state.equipped.map(id => inventory.find(item => item.id === id))
-  $('gear').innerHTML = equipped.map((it, i) => {
-    const item = it || presets[i * 2]
-    return `<button class="slot ${it ? '' : 'empty'}" data-act="slot" data-key="${i}" title="${esc(it?.name || '选择装备')}">${icon(item.base, item.color)}${slots[i]}</button>`
-  }).join('')
+  equipped = resolveOutfit(state.equipped, inventory, state.wear)
+  const sections: Record<string,Slot[]> = {
+    头面:['hat','eyes','mask','neck'], 服装:['inner','outer','bottom','belt'], 配饰:['back','hand','wrist','socks','shoes']
+  }
+  $('gear').innerHTML = Object.entries(sections).map(([label,keys]) =>
+    '<section aria-label="'+label+'">'+keys.map(k => {
+    const it = equipped[k]
+    const item = it || presets.find(p => p.slot === k)
+    const title = it?.name || (item ? '选择装备' : '暂时没有可用物品')
+    return `<button class="slot ${it ? '' : 'empty'}" data-act="slot" data-key="${k}" title="${esc(title)}" ${item ? '' : 'disabled'}>${icon(item?.base ?? k, item?.color)}${slots[k]}<span>${esc(it?.name || '空位')}</span></button>`
+  }).join('')+'</section>').join('')
   paint()
   if (!profile.hidden && !photo) preview()
   const logs = state.logs
@@ -169,24 +199,22 @@ function paintGame(previous?: State) {
   }
 }
 
-async function webRequest(action?: object): Promise<ResponseData> {
-  const response = await fetch('/api', action
-    ? {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Local-App': 'journal'}, body: JSON.stringify(action)}
-    : {})
-  return response.json()
-}
-
 async function request(type?: string, data: object = {}): Promise<ResponseData> {
   const action = type ? {type, rev, ...data} : undefined
-  const result = desktop ? await desktop.request(action) : await webRequest(action)
-  if (result.error) throw Error(result.error)
-  const last = state
+  const result = await desktop.request(action)
+  if (result.error) throw Object.assign(Error(result.error),{status:result.status})
+  const last = state, lastRev = rev
   state = result.state
   rev = result.rev
   hasKey = result.hasKey
   hasVisionKey = result.hasVisionKey
+  hasImageKey = result.hasImageKey
+  if (last && result.rev!==lastRev) textures.clear()
+  const shownIds = Object.values(previewState?.equipped??state.equipped)
+  await loadTextures([...Object.values(previewState?.parts??state.parts??{}),
+    ...state.items.filter(i=>shownIds.includes(i.id)).map(i=>i.material),
+    ...(previewState?.items??[]).map(i=>i.material)])
   paintGame(last)
-  if (type && last && isPanel) updates?.postMessage('changed')
   if (last && !isPanel && (last.hp !== state.hp || last.mp !== state.mp)) {
     const delta = document.createElement('div')
     delta.className = 'delta'
@@ -230,7 +258,7 @@ function openProfile(open: boolean) {
     <div class="line"><div id="preview"></div><div class="grow">${field('昵称', 'nickname', state.name, 'text', 'maxlength="18"')}</div></div>
     <label class="gender">性别<input id="gender" value="${esc(state.gender)}" maxlength="16"></label>
     <label>本地照片<input id="file" type="file" accept="image/png,image/jpeg,image/webp"></label>
-    <div class="line">${button('generate', '照片生成角色', '', 'mini')}${button('removePhoto', '移除照片', '', 'label')}</div>
+    <div class="line">${button('removePhoto', '移除名片照片', '', 'label')}</div>
     <div class="rule line"><b>可用金额</b><strong id="balance">¥ ${cash(state.money)}</strong></div>
     <div class="line">${field('余额（元）', 'money', cash(state.money), 'number', 'step="0.01" data-old="' + cash(state.money) + '"')}${field('每日空闲（小时）', 'hours', String(+(state.daily / 60).toFixed(3)), 'number', 'step="0.5" min="0" max="24"')}</div>
     <div class="line"><b>今日剩余</b><span id="available">${clock(state.left)}</span></div>
@@ -240,57 +268,197 @@ function openProfile(open: boolean) {
   input('file').onchange = () => run(async () => {
     const file = input('file').files?.[0]
     if (!file) return
-    if (file.size > 16 * 1024 * 1024) throw Error('请选择 16 MB 以内的照片')
-    const image = await createImageBitmap(file)
-    const canvas = document.createElement('canvas')
-    const scale = Math.min(1, 640 / Math.max(image.width, image.height))
-    canvas.width = Math.max(1, Math.round(image.width * scale))
-    canvas.height = Math.max(1, Math.round(image.height * scale))
-    canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height)
-    image.close()
-    photo = canvas.toDataURL('image/jpeg', .84)
+    photo = await compress(file)
     preview()
   })
   profile.scrollIntoView({block: 'nearest'})
+}
+
+async function compress(file:File) {
+  if (file.size > 16 * 1024 * 1024) throw Error('请选择 16 MB 以内的照片')
+  const image = await createImageBitmap(file)
+  const canvas = document.createElement('canvas')
+  const scale = Math.min(1, 640 / Math.max(image.width, image.height))
+  canvas.width = Math.max(1, Math.round(image.width * scale))
+  canvas.height = Math.max(1, Math.round(image.height * scale))
+  canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height)
+  image.close()
+  return canvas.toDataURL('image/jpeg', .84)
 }
 
 function preview() {
   $('preview').innerHTML = photo
     ? `<img class="portrait" alt="个人照片" src="${photo}">`
     : '<canvas width="56" height="58" class="portrait" id="portrait"></canvas>'
-  if (!photo) sprite($('portrait'), 45, 0, state, equipped)
+  if (!photo) sprite($('portrait'), 45, 0, {...state,textures}, equipped)
+}
+
+const groupsOfFeatures = {
+  hair: ['头发', 'fringe', 'sides', 'rear', 'texture'],
+  shape: ['轮廓', 'face', 'ears', 'hairColor', 'skin'],
+  face: ['五官', 'brows', 'eyes', 'nose', 'mouth'],
+  detail: ['细节', 'beard', 'detail']
+} as const
+const labels = {
+  fringe:'前发', sides:'侧发', rear:'后发', texture:'发质', face:'脸型', ears:'耳型',
+  hairColor:'发色', skin:'肤色', brows:'眉形', eyes:'眼型', nose:'鼻型', mouth:'嘴型', beard:'胡须', detail:'面部特征'
 }
 
 function appearance() {
-  const a = state.look
-  show('调整外观', `<canvas class="avatar" id="avatar" width="56" height="58"></canvas>
- <div class="line">${choose('发型', 'hair', a.hair, [['short', '短发'], ['long', '长发'], ['curly', '卷发'], ['bald', '光头']])}
- ${choose('脸型', 'face', a.face, [['round', '圆脸'], ['long', '长脸'], ['square', '方脸']])}</div>
- <div class="line">${field('发色', 'hairColor', a.hairColor, 'color')}${field('肤色', 'skin', a.skin, 'color')}</div>
- ${toggle('胡须', 'beard', a.beard)}
- ${button('saveLook', '保存外观', '', 'primary')}`)
-  const refresh = () => sprite($('avatar'), 45, 0, {...state, look: readLook()}, equipped)
-  $('body').querySelectorAll('input,select').forEach(el => el.addEventListener('input', refresh))
-  refresh()
+  let draft = {...state.look}
+  const resetParts = new Set<string>()
+  let angle = 1
+  show('调整外观', `<div class="makeover">
+    <canvas class="avatar" id="avatar" width="56" height="58" aria-label="试用造型"></canvas>
+    <div class="stack">${choose('整套预设','preset','',[['','当前外观'], ...looks.map(p => [p.id,p.name])])}
+      <div class="rotate"><button id="turnLeft" aria-label="向左预览">◀</button><small id="angle"></small><button id="turnRight" aria-label="向右预览">▶</button></div>
+    </div></div>
+    <div class="tabs" role="group" aria-label="外观分类">${Object.entries(groupsOfFeatures).map(([key,[name]]) =>
+      `<button class="mini" data-tab="${key}">${name}</button>`).join('')}</div>
+    <div id="features"></div>
+    <div class="row"><button id="resetLook" class="plain">还原</button><button id="saveLook" class="primary">保存外观</button></div>`)
+  const draw = () => {
+    const parts = Object.fromEntries(Object.entries(state.parts??{}).filter(([k])=>!resetParts.has(k)))
+    sprite($('avatar'), angle * 45, 0, {...state, look:draft,textures,parts}, equipped)
+    $('angle').textContent = directions[angle]
+  }
+  const tabs = $('body').querySelectorAll<HTMLButtonElement>('[data-tab]')
+  const fields = $('features')
+  let tab: keyof typeof groupsOfFeatures = 'hair'
+  const selectTab = (key: typeof tab) => {
+    tab = key
+    tabs.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)))
+    const [, ...keys] = groupsOfFeatures[tab]
+    fields.innerHTML = keys.map(k => k === 'hairColor' || k === 'skin'
+      ? field(labels[k], k, draft[k], 'color')
+      : choose(labels[k], k, state.parts?.[k] && !resetParts.has(k) ? 'material' : draft[k],
+        [...(state.parts?.[k] ? [['material','已应用素材']] : []), ...Object.entries(features[k])])).join('')
+  }
+  const menu = $<HTMLSelectElement>('preset')
+  const apply = (id: string) => {
+    draft = {...(looks.find(p => p.id === id)?.look ?? state.look)}
+    resetParts.clear()
+    if(id) Object.keys(state.parts??{}).forEach(k=>resetParts.add(k))
+    menu.value = id
+    menu.options[0].text = '当前外观'
+    selectTab(tab)
+    draw()
+  }
+  menu.onchange = () => apply(menu.value)
+  fields.oninput = e => {
+    const target = e.target as HTMLInputElement
+    const key = target.id as keyof Look
+    if(target.value==='material') {
+      resetParts.delete(key)
+      draft[key] = state.look[key]
+    } else {
+      if(state.parts?.[key]) resetParts.add(key)
+      draft[key] = target.value
+    }
+    menu.value = ''
+    menu.options[0].text = '自定义'
+    draw()
+  }
+  tabs.forEach(b => b.onclick = () => selectTab(b.dataset.tab as keyof typeof groupsOfFeatures))
+  $('saveLook').onclick = () => run(async () => {
+    await request('look', {look: draft,resetParts:[...resetParts]})
+    finish('外观已更新')
+  })
+  $('resetLook').onclick = () => apply('')
+  $('turnLeft').onclick = () => { angle = (angle + 7) % 8; draw() }
+  $('turnRight').onclick = () => { angle = (angle + 1) % 8; draw() }
+  selectTab(tab)
+  draw()
 }
 
-const readLook = () => ({
-  hair: val('hair'),
-  face: val('face'),
-  skin: val('skin'),
-  hairColor: val('hairColor'),
-  beard: checked('beard')
-})
+type Outfit = State['equipped']
+type Changes = {ids: Partial<Outfit>, wear: Record<string,number>}
+export type Preview = {items?:Item[],parts?:Record<string,string>,equipped: Outfit, wear: Record<string,number>, look?: Look}
+let draft: Changes | undefined, fitting = false
+let previewState: Preview | null = null
 
-function wardrobe(i: number) {
+function sendPreview(value: Preview | null) {
+  window.dispatchEvent(new CustomEvent('preview', {detail:value}))
+}
+
+function forgetSlots(keys: Slot[]) {
+  if (!draft) return
+  for (const k of keys) delete draft.ids[k]
+  for (const id of Object.keys(draft.wear)) {
+    const item = inventory.find(i => i.id === id)
+    if (!item || keys.includes(item.slot as Slot)) delete draft.wear[id]
+  }
+}
+
+function changedSlots(before: State, after: State) {
+  return slotKeys.filter(k => before.equipped[k] !== after.equipped[k] ||
+    inventory.some(i => i.slot===k && before.wear?.[i.id] !== after.wear?.[i.id]))
+}
+
+function currentOutfit(trial: boolean): Preview {
+  return {equipped:{...state.equipped,...(trial && draft?.ids)}, wear:{...state.wear,...(trial && draft?.wear)}}
+}
+
+function wardrobe(i: Slot, trial = false) {
   slot = i
-  const current = equipped[i]
-  show('装备库 · ' + slots[i], `<div class="picks">${slots.map((v, n) =>
-    button('slot', v, String(n), n === i ? 'mini chosen' : 'plain')).join('')}</div>
- <div class="rule">当前装备　<b>${esc(current?.name || '未装备')}</b> <small>${esc(current?.info)}</small></div>
- <div class="picks">${inventory.filter(t => t.slot === i).map(t =>
-   button('wear', icon(t.base, t.color) + esc(t.name), t.id, 'pick ' + (current?.id === t.id ? 'chosen' : ''))).join('')}</div>
- <div class="row">${button('wear', '卸下装备')}${button('custom', '＋ 自定义', '', 'primary')}</div>`)
+  fitting = trial
+  if (trial) draft ??= {ids:{},wear:{}}
+  const outfit = currentOutfit(trial)
+  const gear = resolveOutfit(outfit.equipped, inventory, outfit.wear)
+  const current = gear[i]
+  const options = ways.get(current?.base)
+  if (trial) sendPreview(outfit)
+  show((trial ? '试衣间' : '装备库') + ' · ' + slots[i],
+    '<div class="row compact">' +
+    choose('切换部位','slotSelect',i,slotKeys.map(k => [k,slots[k]])) +
+    button('wear','卸下') + (trial ? '' : button('custom','＋ 自定义')) + '</div>' +
+    '<div class="line"><b>' + esc(current?.name || '未装备') + '</b><small>' + esc(current?.info) + '</small></div>' +
+    (options ? '<div class="row">' + options.map((name:string,index:number) =>
+      button('way',name,String(index),(outfit.wear[current.id] ?? 0)===index ? 'plain chosen' : 'plain')).join('')+'</div>' : '') +
+    (gear.eyes?.adjusted ? '<small>帽饰挡住了墨镜，暂时戴在眼前。摘帽后恢复。</small>' : '') +
+    '<div class="picks">' + inventory.filter(t => t.slot === i).map(t =>
+      button('wear',icon(t.base,t.color)+esc(t.name),t.id,'pick '+(current?.id===t.id?'chosen':''))).join('') + '</div>' +
+    (trial ? '<div class="row commit">' + button('cancelFit','取消') + button('saveFit','保存穿搭','','primary') + '</div>' : ''))
+  input('slotSelect').onchange = () => wardrobe(val('slotSelect') as Slot,trial)
+}
+
+async function dress(id: string|null, way?: number) {
+  const outfit = currentOutfit(fitting)
+  outfit.equipped[slot] = id
+  if (id && way !== undefined) outfit.wear[id] = way
+  const gear = resolveOutfit(outfit.equipped,inventory,outfit.wear)
+  const changes = [slot]
+  if (collision(gear)) {
+    const other = slot==='hat' ? 'outer' : 'hat'
+    if (!confirm('王冠与戴起的兜帽无法同时穿戴。卸下「'+gear[other].name+'」并保留「'+gear[slot].name+'」？取消将维持原搭配。')) return
+    outfit.equipped[other] = null
+    changes.push(other)
+  }
+  if (fitting && draft) {
+    for (const k of changes) draft.ids[k] = outfit.equipped[k]
+    if (id && way !== undefined) draft.wear[id] = way
+    wardrobe(slot,true)
+  } else {
+    if (changes.length>1) await request('outfit',outfit)
+    else await request('equip',{slot,id,way})
+    forgetSlots(changes)
+    finish(way!==undefined ? '穿法已保存' : id ? '已装备' : '已卸下')
+  }
+}
+
+async function saveFit() {
+  const before = state
+  try {
+    await request('outfit',currentOutfit(true))
+    draft = undefined
+    finish('穿搭已保存')
+  } catch (error) {
+    if ((error as {status?:number}).status !== 409) throw error
+    await request()
+    const changed = changedSlots(before,state)
+    wardrobe(slot,true)
+    notify('存档已更新，请复核后再保存' + (changed.length?' · '+changed.map(k=>slots[k]).join('、'):''))
+  }
 }
 
 function custom() {
@@ -347,15 +515,28 @@ function settings() {
  ${toggle('启用 AI 日志分析与对话', 'online', a.online)}
  <small>兼容 OpenAI Chat Completions，使用 HTTPS 或本机 HTTP 地址。</small>
  ${fields('text', a.url, a.model, hasKey)}
+ ${toggle('启用照片识别','visionEnabled',a.visionEnabled)}
  ${toggle('为照片识别单独配置接口', 'separate', a.separate)}
  <div class="stack rule" id="visionFields">${fields('vision', a.visionUrl, a.visionModel, hasVisionKey)}</div>
- <small>照片识别需要支持图片的模型。更换地址时请重新填写对应密钥。</small>
+ ${toggle('启用图片生成与编辑','imageEnabled',a.imageEnabled)}
+ ${toggle('为生图单独配置接口','imageSeparate',a.imageSeparate)}
+ <div class="stack rule">${fields('image',a.imageUrl,a.imageModel,hasImageKey)}</div>
+ <small>共用时只需填写各自的模型。更换地址请重填密钥。图片测试会发起一次真实请求，可能收费。</small>
+ <div class="row compact">${button('test','测试识图','vision')}${button('test','测试生图','image')}${button('test','测试编辑','edit')}</div>
  ${toggle('清除已保存的临时密钥', 'clearKeys', false)}
- <div class="row">${button('test', '测试连接')}${button('store', '保存设置', '', 'primary')}</div>`)
+ <div class="row">${button('test', '测试文字')}${button('store', '保存设置', '', 'primary')}</div>`)
   const adjust = () => {
-    $('visionFields').hidden = !checked('separate')
+    for(const [prefix,key] of [['vision','separate'],['image','imageSeparate']]) {
+      for(const part of ['Url','Key']) input(prefix+part).parentElement!.hidden = !checked(key)
+    }
   }
-  input('separate').onchange = adjust
+  input('separate').onchange = input('imageSeparate').onchange = adjust
+  for (const prefix of ['text','vision','image']) {
+    input(prefix+'Url').oninput = () => {
+      input(prefix+'Key').value = ''
+      input(prefix+'Key').placeholder = '地址变更后请重新填写密钥'
+    }
+  }
   adjust()
 }
 
@@ -369,6 +550,10 @@ function config() {
     visionUrl: val('visionUrl'),
     visionModel: val('visionModel'),
     vision: val('visionKey'),
+    visionEnabled: checked('visionEnabled'),
+    imageEnabled: checked('imageEnabled'),
+    imageSeparate: checked('imageSeparate'),
+    imageUrl:val('imageUrl'),imageModel:val('imageModel'),image:val('imageKey'),
     clear: checked('clearKeys')
   }
 }
@@ -416,54 +601,23 @@ function revealPrompt() {
   recent.scrollTop = recent.querySelector<HTMLElement>('.prompt')?.offsetTop ?? 0
 }
 
-let popup: Window | null = null, activeGroup = ''
-
 function markPanel(group: string) {
-  activeGroup = group
   document.querySelectorAll<HTMLElement>('[data-panel]').forEach(b => {
     b.setAttribute('aria-pressed', String(b.dataset.panel === group))
   })
 }
 
 function togglePanel(group: string) {
-  if (desktop) {
-    window.dispatchEvent(new CustomEvent('panel', {detail: group}))
-    return
-  }
-  if (popup && !popup.closed) {
-    if (activeGroup === group) {
-      popup.close()
-      markPanel('')
-    } else {
-      popup.location.hash = group
-      popup.focus()
-      markPanel(group)
-    }
-    return
-  }
-  const {width, height, right, top} = document.querySelector('main')!.getBoundingClientRect()
-  const child = window.open('/?tools#' + group, channelName,
-    `popup,width=${Math.round(width)},height=${Math.round(height)},left=${Math.round(screenX + right + 4)},top=${Math.round(screenY + top + outerHeight - innerHeight)}`)
-  if (!child) {
-    notify('请允许本机页面打开功能窗口')
-    return
-  }
-  popup = child
-  markPanel(group)
-  child.focus()
-  const watch = window.setInterval(() => {
-    if (!child.closed) return
-    clearInterval(watch)
-    if (popup === child) {
-      popup = null
-      markPanel('')
-    }
-  }, 300)
+  window.dispatchEvent(new CustomEvent('panel', {detail: group}))
 }
 
 const groups = new Map([['role', '角色'], ['log', '日志'], ['settings', '设置']])
 
 function showGroup(group: string) {
+  if (!group) {
+    if (modal.open && !$('role').hidden && (fitting || $('sample') || $('applyPhoto'))) finish()
+    return
+  }
   const page = group === 'init' ? 'role' : group
   if (!groups.has(page)) return
   if (busy) {
@@ -519,37 +673,35 @@ async function act(b: HTMLButtonElement) {
       openProfile(true)
       notify('名片已保存')
       break
-    case 'generate': {
-      if (!photo) throw Error('请先选择本地照片')
-      const cfg = state.settings
-      const dest = cfg.separate ? cfg.visionUrl : cfg.url
-      if (!dest || !(cfg.separate ? cfg.visionModel : cfg.model)) {
-        askSetup()
-        break
-      }
-      show('从照片生成角色',
-        `<p>将压缩后的照片发送到 ${esc(new URL(dest).origin)}，识别外貌并更新本机名片照片和人物。</p>` +
-        button('sendPhoto', '确认生成', '', 'primary'))
+    case 'library':
+      await workshop.list()
       break
-    }
-    case 'sendPhoto':
-      await request('photo', {photo})
-      finish('角色已生成，可继续调整外观')
+    case 'reference':
+      if (!state.settings.visionEnabled) askSetup()
+      else workshop.reference()
       break
     case 'look':
       appearance()
       break
-    case 'saveLook':
-      await request('look', {look: readLook()})
-      finish('外观已更新')
-      break
     case 'slot':
     case 'wardrobe':
-      wardrobe(+key || 0)
+      wardrobe((key || 'hat') as Slot)
+      break
+    case 'fit':
+      wardrobe(slot,true)
+      break
+    case 'saveFit':
+      await saveFit()
+      break
+    case 'cancelFit':
+      draft = undefined
+      finish('已取消试穿')
+      break
+    case 'way':
+      await dress(currentOutfit(fitting).equipped[slot],Number(key))
       break
     case 'wear':
-      await request('equip', {slot, id: key || null})
-      finish(key ? '已装备' : '已卸下')
+      await dress(key || null)
       break
     case 'custom':
       custom()
@@ -559,6 +711,7 @@ async function act(b: HTMLButtonElement) {
         slot,
         item: {name: val('itemName'), info: val('itemInfo'), base: val('base'), color: val('color')}
       })
+      forgetSlots([slot])
       finish('已加入装备库并穿戴')
       break
     case 'init':
@@ -608,8 +761,11 @@ async function act(b: HTMLButtonElement) {
       settings()
       break
     case 'test':
-      await request('test', config())
-      notify('文字接口连接成功')
+      if (key==='image' || key==='edit') {
+        if(!confirm('将向 '+(checked('imageSeparate')?val('imageUrl'):val('textUrl'))+' 发送一次图片测试，可能收费。继续？')) break
+      }
+      await request('test', {...config(),capability:key,reference:key ? workshop.sample() : undefined})
+      notify('接口测试通过')
       break
     case 'store':
       await request('settings', config())
@@ -656,6 +812,16 @@ async function act(b: HTMLButtonElement) {
   }
 }
 
+const controls = {show,finish,request,run,notify,compress,esc,choose,field,toggle,button,val,checked,input,labels,sendPreview,
+  state:()=>state,inventory:()=>inventory,trial:()=>draft && currentOutfit(true),textures,
+  remove:(id:string)=>{
+    if(!draft) return
+    for(const k of slotKeys) if(draft.ids[k]===id) delete draft.ids[k]
+    delete draft.wear[id]
+  },forgetSlots}
+export type Controls = typeof controls
+const workshop = studio(controls)
+
 document.querySelectorAll<HTMLElement>('[data-icon]').forEach(i => {
   i.innerHTML = icon(i.dataset.icon!)
 })
@@ -667,9 +833,7 @@ document.addEventListener('click', e => {
   else if (b.dataset.act && state) void run(() => act(b))
 })
 
-// The main window owns the scale. Give each browser tab its own popup and channel.
-const channelName = desktop ? 'pixel-zoom' : isPanel ? window.name : 'pixel-tools-' + crypto.randomUUID()
-const zoomChannel = new BroadcastChannel(channelName)
+const zoomChannel = new BroadcastChannel('pixel-zoom')
 let scale = 100
 
 function applyScale(value: number) {
@@ -777,9 +941,17 @@ if (!isPanel) {
     refresh = true
     sync()
   }
+  window.addEventListener('preview',e => {
+    previewState = (e as CustomEvent<Preview|null>).detail
+    if(previewState) {
+      const ids=Object.values(previewState.equipped)
+      void loadTextures([...Object.values(previewState.parts??{}),...inventory.filter(i=>ids.includes(i.id)).map(i=>i.material),
+        ...(previewState.items??[]).map(i=>i.material)]).then(paint)
+    }
+    paint()
+  })
   window.addEventListener('journalchange', changed)
   window.addEventListener('panelactive', e => markPanel((e as CustomEvent<string>).detail))
-  updates?.addEventListener('message', changed)
   window.addEventListener('panelerror', () => notify('无法打开功能窗口，请重试'))
 }
 setInterval(sync, 60000)
@@ -822,33 +994,12 @@ async function startDesktop(mode: StartMode) {
   paint()
 }
 
-if (location.protocol === 'pixel:') {
-  document.documentElement.classList.add('desktop')
-}
 if (isPanel) {
-  $('world').remove()
   $('tools').hidden = false
-  if (desktop) {
-    window.addEventListener('panel', e => showGroup((e as CustomEvent<string>).detail))
-  } else {
-    const route = () => showGroup(location.hash.slice(1) || 'role')
-    window.addEventListener('hashchange', route)
-    route()
-  }
-} else if (location.protocol === 'pixel:') {
-  $('world').remove()
+  window.addEventListener('panel', e => showGroup((e as CustomEvent<string>).detail))
+} else {
   $('createSave').onclick = () => startDesktop('new')
   $('importSave').onclick = () => startDesktop('import')
   $('retryOpen').onclick = () => startDesktop('resume')
   void startDesktop('resume')
-} else {
-  document.documentElement.classList.add('meadow')
-  $('windows').hidden = false
-  const {landscape} = await import('./meadow.js')
-  const scene = () => landscape($('world'))
-  scene()
-  window.addEventListener('resize', scene)
-  void run(async () => {
-    await request()
-  })
 }

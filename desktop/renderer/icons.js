@@ -1,6 +1,9 @@
+import {motifs,presets} from './catalog.js'
 // Each icon is drawn on a 24 by 24 pixel grid.
 const ink='#382836',w='#fff3c1',y='#ffcb51',brown='#98533e',green='#6cbc65'
 const paths={
+ lock:[[w,'M6 11V5H8V3H16V5H18V11H14V7H10V11Z'],[y,'M4 10H20V22H4Z',2],[ink,'M10 13H14V16H13V19H11V16H10Z']],
+ unlock:[[w,'M12 11V5H14V3H21V5H23V9H19V7H16V11Z'],['#94dade','M3 10H19V22H3Z',2],[ink,'M9 13H13V16H12V19H10V16H9Z']],
  leaf:[[green,'M12 20V12H7V10H4V7H2V3H9V5H12V9H14V7H17V5H23V11H21V14H17V16H14V20Z'],['#c4eb78','M4 5H8V7H4ZM17 8H21V10H17Z'],[y,'M6 21V19H9V17H16V19H19V21Z']],
  gear:[[w,'M9 2H15V5L17 6L20 5L23 10L20 12V14L22 16L19 20L16 19L15 22H9L8 19L5 20L2 16L4 13V11L1 9L4 5L7 6L9 5ZM9 9V15H15V9Z']],
  heart:[['#ef4d54','M2 6H4V4H10V6H14V4H20V6H22V12H20V14H18V16H16V18H14V20H10V18H8V16H6V14H4V12H2Z'],['#bc3449','M5 12H8V14H16V12H19V9H21V12H19V14H17V16H15V18H13V19H11V17H9V15H7Z'],[w,'M5 7H9V9H7V11H5Z']],
@@ -14,6 +17,12 @@ const paths={
  crown:[['@','M2 6L8 11L12 3L16 11L22 6L20 20H4Z'],['#eb493d','M10 12H14V16H10Z'],[w,'M5 17H19V18H5Z']],
  glasses:[['@','M1 8H10V10H14V8H23V15H21V18H15V16H13V12H11V16H9V18H3V15H1Z'],['#a3dcdf','M3 10H9V15H3ZM15 10H21V15H15Z'],[w,'M4 10H7V12H4ZM16 10H19V12H16Z']],
  shades:[['@','M1 8H23V14H21V17H15L12 12L9 17H3V15H1Z'],[w,'M4 10H7V12H4ZM16 10H19V12H16Z']],
+ scarf:[['@','M3 5H21V12H15V21H9V12H3Z'],[w,'M10 17H14V19H10Z']],
+ jeans:[['@','M5 3H19V21H13L12 10L11 21H5Z'],[w,'M6 5H18V6H6Z']],
+ mask:[['@','M3 7H21V15L12 20L3 15Z'],[w,'M7 11H17V13H7Z']],
+ belt:[['@','M2 8H22V16H2Z'],[y,'M9 7H15V17H9Z',1]],
+ wrist:[['@','M8 2H16V22H8Z'],[w,'M6 7H18V17H6Z',1]],
+ socks:[['@','M9 3H18V18H15V21H3V16H9Z'],[w,'M10 6H17V8H10Z']],
  coat:[['@','M2 9L7 4H10V6H14V4H17L22 9V16H18V21H6V16H2Z'],[ink,'M5 11H7V17H5ZM17 11H19V17H17ZM11 8H13V20H11Z'],['#e45335','M7 4H17V7H13V11H10V8H7Z'],[y,'M8 13H10V15H8ZM14 13H16V15H14Z']],
  sweater:[['@','M2 8L8 4H16L22 8V18H18V21H6V18H2Z'],[w,'M4 11H20V13H4ZM9 5H15V7H9Z']],
  bag:[['@','M4 7H6V5H9V2H15V5H18V7H20V21H4Z'],[brown,'M5 10H19V13H5ZM7 14H17V19H7Z'],[y,'M10 10H14V14H10Z',1],[w,'M7 7H15V8H7Z']],
@@ -23,8 +32,44 @@ const paths={
  boots:[['@','M4 4H15V13H19V15H22V20H3V13H4Z'],['#683d39','M4 9H14V11H4ZM4 17H21V19H4Z'],[w,'M5 5H14V8H5Z'],[y,'M11 9H14V12H11Z']],
  sneakers:[['@','M2 9H6V11H10L13 7L18 13L22 15V20H2Z'],[w,'M3 17H21V19H3ZM10 12H15V14H10Z']]
 }
+Object.assign(paths,{
+ beret:[['@','M2 8H5V5H11V3H14V5H20V7H22V15H18V19H5V15H2Z'],[y,'M5 10H8V13H5Z']],
+ beanie:[['@','M4 11H6V7H10V2H14V7H18V11H20V20H4Z'],[w,'M4 14H20V16H4Z']],
+ square:[['@','M1 7H10V9H14V7H23V18H14V11H10V18H1ZM3 9V16H8V9ZM16 9V16H21V9Z']],
+ patch:[['@','M2 8H22V16H2Z'],[w,'M9 9H15V15H9Z']],
+ chain:[['@','M3 4H5V11H8V14H16V11H19V4H21V13H18V16H14V21H10V16H6V13H3Z']],
+ tie:[['@','M8 3H16L14 8L17 18L12 22L7 18L10 8Z']],
+ shirt:[['@',paths.sweater[0][1]],[brown,'M7 4L12 10L17 4H15L12 7L9 4ZM11 11H13V19H11Z']],
+ tee:[['@','M2 8L9 4H15L22 8V13H17V21H7V13H2Z'],[w,'M9 10H15V13H9Z']],
+ knit:[paths.sweater[0],[w,'M8 8H10V19H8ZM14 8H16V19H14Z']],
+ jacket:[paths.coat[0],[w,'M8 4L12 9L16 4L14 12V21H10V12Z']],
+ hoodie:[paths.sweater[0],['@','M6 4H8V2H16V4H18V8L12 12L6 8Z',1],[w,'M8 14H16V18H8Z']],
+ trench:[['@','M1 9L8 3H16L23 9V15H18L20 22H4L6 15H1Z'],[brown,'M5 12H19V14H5Z']],
+ slacks:[paths.jeans[0],[ink,'M8 7H9V19H8ZM15 7H16V19H15Z']],
+ shorts:[['@','M4 6H20V18H14L12 12L10 18H4Z']],
+ skirt:[['@','M7 4H17L22 20H2Z'],[w,'M8 10H10V20H8ZM14 10H16V20H14Z']],
+ pouch:[paths.belt[0],['@','M8 9H19V18H8Z',1],[y,'M11 11H16V13H11Z']],
+ cape:[['@','M8 3H16L22 21H2Z'],[y,'M10 5H14V9H10Z']],
+ coffee:[['@','M5 6H19L17 21H7Z'],[w,'M4 4H20V8H4ZM7 11H17V16H7Z']],
+ umbrella:[['@','M2 12L8 5H11V2H13V5H16L22 12H13V20H8V18H11V12Z']],
+ glove:[['@','M7 14V5H10V3H17V5H20V16H17V21H7V18L3 14V10Z']],
+ watch:paths.wrist, stocking:[['@','M10 2H17V19H14V22H3V17H10Z'],[w,'M10 4H17V6H10Z']],
+ loafer:[['@','M3 9H9V12H16V14H21V19H3Z'],[y,'M9 12H14V14H9Z']]
+})
 export function icon(name,color='#da8b46'){
- const parts=paths[name]||[]
+ const pattern=motifs[name]
+ const slot=presets.find(p=>p.id===name)?.slot
+ const shape={inner:'sweater',outer:'coat',bottom:'jeans',shoes:'boots',socks:'socks',wrist:'wrist',belt:'belt'}[slot]
+ const parts=paths[name] || (shape ? [paths[shape][0]] : [])
+ let detail=''
+ if(pattern) {
+   const rows=pattern.split('/'), scale=shape?1:2
+   rows.forEach((row,j)=>[...row].forEach((key,i)=>{
+     if(key==='.')return
+     const x=12+scale*(i-Math.ceil(row.length/2)), y=12+scale*(j-Math.ceil(rows.length/2))
+     detail+='<rect x="'+x+'" y="'+y+'" width="'+scale+'" height="'+scale+'" fill="'+({a:color,w,k:'#ffcb51',g:brown,o:ink})[key]+'"/>'
+   }))
+ }
  return '<svg aria-hidden="true" viewBox="0 0 24 24" shape-rendering="crispEdges">'+parts.map(([fill,d,outline],i)=>
- '<path d="'+d+'" fill="'+(fill==='@'?color:fill)+'" fill-rule="evenodd" stroke="'+(i===0||outline?ink:'none')+'" stroke-width="'+(outline||2)+'" stroke-linejoin="round"/>').join('')+'</svg>'
+ '<path d="'+d+'" fill="'+(fill==='@'?color:fill)+'" fill-rule="evenodd" stroke="'+(i===0||outline?ink:'none')+'" stroke-width="'+(outline||2)+'" stroke-linejoin="round"/>').join('')+detail+'</svg>'
 }

@@ -3,19 +3,19 @@
   "productName": "像素小记",
   "description": "用日常记录陪伴像素角色成长的离线桌面日记",
   "main": "desktop/main.js",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=24.12"
   },
   "scripts": {
-    "start": "node server.js",
+    "start": "npm run desktop --",
     "build": "tsc -p tsconfig.json --noEmit false --outDir dist",
-    "desktop": "npm run build && electron .",
-    "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never && node scripts/clean-release.mjs",
+    "desktop": "npm run build && node scripts/desktop.mjs",
+    "dist:win": "npm run build && node scripts/package-win.mjs",
     "test": "node --test test/*.test.js",
-    "test:desktop": "npm run build && node test/desktop-smoke.js",
+    "test:desktop": "npm run build && node scripts/desktop.mjs --test",
     "check": "tsc -p tsconfig.json",
     "verify": "npm run check && npm test && npm run test:desktop"
   },
@@ -25,12 +25,12 @@
       "output": "release/${version}"
     },
     "files": [
-      "desktop/{main.js,preload.cjs,storage.js,icon.png}",
+      "desktop/{main.js,preload.cjs,storage.js,character.js,materials.js,icon.png}",
       "service.js",
       "journal.js",
       "ai.js",
-      "web/{index.html,styles.css,catalog.js}",
-      "dist/{main,art,icons,catalog}.js"
+      "desktop/renderer/{index.html,styles.css,catalog.js}",
+      "dist/{main,art,icons,catalog,studio}.js"
     ],
     "win": {
       "icon": "desktop/icon.png",

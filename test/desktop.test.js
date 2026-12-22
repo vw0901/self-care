@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs';
+import {mkdtempSync,readdirSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import legacy from './legacy.json' with {type:'json'};
+import {features,looks,slots} from '../desktop/renderer/catalog.js';
+import {readLook} from '../desktop/character.js';
 import {day,initial} from '../journal.js';
 import {openJournal} from '../service.js';
 import {createSave,openSave} from '../desktop/storage.js';
@@ -13,7 +16,7 @@ function files(t){
   return {old:join(dir,'旧存档.sqlite'),file:join(dir,'journal.sqlite')};
 }
 
-test('桌面新建、重启、版本冲突和重复确认均不需要网页服务',async t=>{
+test('桌面新建、重启、版本冲突和离线重复确认',async t=>{
   const {file}=files(t);
   assert.equal(openSave(file),null);
   assert(!existsSync(file));
@@ -107,4 +110,88 @@ test('正常重启保留用户主动配置的 AI 接口和开关，密钥随进�
     assert.equal(hasKey,false);
     assert(!readFileSync(file).includes('simulated-secret'));
   }finally{next.close()}
+});
+
+test('六部位存档升级前备份，重开和只读导入保留记录、待确认项和自定义穿戴',async t=>{
+  const {file,old}=files(t);
+  const source={...legacy,date:day(),settings:{model:'sample',url:'https://example.invalid/v1',online:true}};
+  openJournal(file,{seed:source}).close();
+  const journal=openSave(file);
+  const {state,rev}=await journal.request();
+  journal.close();
+  assert.equal(rev,0);
+  assert.deepEqual(state,{...source,formatVersion:2,settings:{...initial().settings,...source.settings},
+    look:{...initial().look,rear:'long',sides:'long',face:'square',beard:'chin',skin:'#fedcba',hairColor:'#764535'},
+    items:source.items.map((item,i)=>({...item,slot:i?'back':'inner'})),
+    equipped:{...initial().equipped,eyes:'glasses',outer:null,inner:source.items[0].id,back:source.items[1].id,hand:'book'}});
+  const next=openSave(file);
+  assert.deepEqual((await next.request()).state,state);
+  next.close();
+  const dirs=readdirSync(join(file,'..')).filter(name=>name.startsWith('before-v2-'));
+  assert.equal(dirs.length,1);
+  const backup=join(file,'..',dirs[0],'journal.sqlite');
+  const before=readFileSync(backup);
+  createSave(old,backup);
+  assert.deepEqual(readFileSync(backup),before);
+  const imported=openSave(old);
+  assert.deepEqual((await imported.request()).state,{...state,settings:initial().settings});
+  imported.close();
+  const original=openJournal(backup,{create:false});
+  assert.deepEqual((await original.request()).state,source);
+  original.close();
+});
+
+test('旧外套、空槽位与空发型按原意保留',async t=>{
+  const {old,file}=files(t);
+  openJournal(old,{seed:{...legacy,look:{...legacy.look,hair:'bald',beard:false},equipped:['cap',null,'coat',null,null,null]}}).close();
+  createSave(file,old);
+  const j=openSave(file);
+  const {state}=await j.request();
+  j.close();
+  assert.deepEqual(state.equipped,{...initial().equipped,hat:'cap',back:null,shoes:null});
+  for(const key of ['fringe','sides','rear','beard'])assert.equal(state.look[key],'none');
+});
+
+test('未知版本、损坏部件、重复或跨部位引用不能触发升级或写入',t=>{
+  const {old,file}=files(t);
+  const seed=initial();
+  const cases=[{...legacy,formatVersion:99},{...legacy,equipped:[null,null,'bag',null,null,null]},
+    {...legacy,items:[...legacy.items,...legacy.items]}, {...seed,look:{...seed.look,nose:'missing'}},
+    {...seed,equipped:{...seed.equipped,hat:'bag'}}, {...seed,settings:null}];
+  cases.forEach((state,n)=>{
+    const path=old+n;
+    openJournal(path,{seed:state}).close();
+    const before=readFileSync(path);
+    assert.throws(()=>openSave(path),/无法打开/);
+    assert.throws(()=>createSave(file,path));
+    assert.deepEqual(readFileSync(path),before);
+    assert(!existsSync(file));
+  });
+});
+
+test('12 套完整预设、84 个可选部件，独立修改和新旧装备请求可共存',async t=>{
+  assert.equal(Object.keys(slots).length,13);
+  assert.deepEqual(Object.values(features).map(x=>Object.keys(x).length),[10,6,12,3,5,4,8,10,4,6,6,10]);
+  assert.equal(new Set(looks.map(p=>p.id)).size,12);
+  for(const {look} of looks)assert.deepEqual(readLook(look),look);
+  const {file}=files(t);
+  createSave(file);
+  const j=openSave(file);
+  try{
+    const original=looks[1].look;
+    await j.request({type:'look',rev:0,look:original});
+    const {state}=await j.request({type:'look',rev:1,look:{fringe:'none'}});
+    assert.deepEqual(state.look,{...original,fringe:'none'});
+    await assert.rejects(j.request({type:'look',rev:2,look:{eyes:'invalid'}}));
+    await assert.rejects(j.request({type:'equip',rev:2,slot:'neck',id:'bag'}));
+    await j.request({type:'equip',rev:2,slot:'inner',id:'sweater'});
+    await j.request({type:'equip',rev:3,slot:'neck',id:null});
+    const result=await j.request({type:'equip',rev:4,slot:3,id:'pack'});
+    assert.deepEqual(result.state.equipped,{...initial().equipped,back:'pack',neck:null,inner:'sweater'});
+    await j.request({type:'equip',rev:5,slot:2,id:'sweater'});
+    assert.equal((await j.request()).state.equipped.outer,null);
+  }finally{j.close()}
+  const next=openSave(file);
+  assert.deepEqual((await next.request()).state.look,{...looks[1].look,fringe:'none'});
+  next.close();
 });

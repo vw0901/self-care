@@ -13,15 +13,15 @@ export function endpoint(url) {
       parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)),
     '请使用 HTTPS 或本机 HTTP 地址，不要在地址中填写密钥'
   );
-  parsed.pathname = parsed.pathname.replace(/\/+$/, '');
-  if (!parsed.pathname.endsWith('/chat/completions')) parsed.pathname += '/chat/completions';
+  const path=parsed.pathname.replace(/\/+$/, '');
+  parsed.pathname=path.endsWith('/chat/completions') ? path : path+'/chat/completions';
   return parsed.href;
 }
 
 export async function ask(config, keys, role, content, vision = false) {
   const separate = vision && config.separate;
   const url = endpoint(separate ? config.visionUrl : config.url);
-  const model = separate ? config.visionModel : config.model;
+  const model = vision ? config.visionModel || (!separate && config.model) : config.model;
   const key = separate ? keys.vision : keys.text;
   check(model, '请先设置模型名称');
   let response;
@@ -93,13 +93,46 @@ export async function analyze(s, text, id, call) {
   });
 }
 
-export async function appearance(photo, call) {
+export async function generateImage(cfg,keys,prompt,reference) {
+  check(cfg.imageEnabled && cfg.imageModel,'请启用生图并设置模型');
+  const key=cfg.imageSeparate ? keys.image : keys.text;
+  const url=endpoint(cfg.imageSeparate ? cfg.imageUrl : cfg.url)
+    .replace(/\/chat\/completions$/,reference ? '/images/edits' : '/images/generations');
+  const headers=key ? {Authorization:'Bearer '+key} : {};
+  const args={model:cfg.imageModel,prompt:'透明 PNG 像素素材表，等分为三列两行。第一行依次为正面、右前45度、右侧，第二行为右后45度、背面、空白。五格只画同一单件部件，不画模特、身体、说明或阴影。各格中心对齐，四周透明留白约 15%。'+prompt,
+    background:'transparent',size:'1024x1024'};
+  let body;
+  if(reference) {
+    check(typeof reference==='string' && reference.length<1200000 && /^data:image\/(jpeg|png);base64,[a-z0-9+/=]+$/i.test(reference),'参考图格式错误');
+    body=new FormData();
+    for(const [k,v] of Object.entries(args)) body.set(k,v);
+    const type=reference.slice(5,reference.indexOf(';'));
+    body.set('image',new Blob([Buffer.from(reference.split(',')[1],'base64')],{type}),'reference.'+type.split('/')[1]);
+  } else {
+    headers['Content-Type']='application/json';
+    body=JSON.stringify(args);
+  }
+  let response;
+  try {
+    response=await fetch(url,{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(120000)});
+  } catch { check(false,'生图连接失败或超时，未重试'); }
+  check(response.ok,'图片接口返回 '+response.status+'，请检查模型和图片能力');
+  const data=await response.json().catch(()=>null);
+  const b64=data?.data?.[0]?.b64_json;
+  check(typeof b64==='string' && b64.length<16000000 && /^[A-Za-z0-9+/=]+$/.test(b64),'需要 b64_json 格式的 PNG 图片');
+  const bytes=Buffer.from(b64,'base64');
+  check(bytes.length>=24 && bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a' &&
+    bytes.readUInt32BE(16)<=4096 && bytes.readUInt32BE(20)<=4096,'图片无效或超过 4096 像素');
+  return bytes;
+}
+
+export async function appearance(photo, call,templates) {
   const a = await call(
-    '只提取最明显的发型发色、脸型、肤色和配饰以匹配像素素材。无人像返回 {"error":true}。否则返回 {"hair":"short/long/curly/bald","hairColor":"#六位十六进制","skin":"#六位十六进制","face":"round/long/square","beard":false,"glasses":false,"hat":false}。每个枚举选一项。',
+    '仅提取可见特征，无法识别的字段省略。无人像返回 {"error":true}。返回 {"hair":"short/long/curly/bald","hairColor":"#六位十六进制","skin":"#六位十六进制","face":"round/long/square","beard":false,"glasses":false,"hat":false,"clothing":[{"base":"款式标识","color":"#六位十六进制","reason":"可见细节及推荐理由"}]}。每个枚举选一项。款式标识如下 '+templates,
     [{type: 'text', text: '匹配照片中的人物'}, {type: 'image_url', image_url: {url: photo, detail: 'low'}}],
     true
   );
-  check(a.hair && a.skin && !a.error, '未识别到人物，请换一张清晰的人像');
+  check(!a.error, '未识别到人物，请换一张清晰的人像');
   return a;
 }
 

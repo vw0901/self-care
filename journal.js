@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {defaultEquipment, defaultLook} from './desktop/renderer/catalog.js';
 
 export function check(ok, message = '输入内容有误') {
   if (!ok) throw Object.assign(new Error(message), {status: 400});
@@ -23,6 +24,7 @@ export function day(date = new Date(), offset = 0) {
 
 export function initial() {
   return {
+    formatVersion: 2,
     name: '小满',
     gender: '未设置',
     photo: '',
@@ -34,11 +36,12 @@ export function initial() {
     daily: 240,
     left: 240,
     date: day(),
-    look: {hair: 'short', hairColor: '#814333', skin: '#ffc08a', face: 'round', beard: false},
-    equipped: [null, null, 'coat', 'bag', null, 'boots'],
+    look: {...defaultLook},
+    equipped: {...defaultEquipment},
     items: [],
     logs: [],
-    settings: {url: '', model: '', separate: false, visionUrl: '', visionModel: '', online: false}
+    settings: {url: '', model: '', separate: false, visionUrl: '', visionModel: '', online: false,
+      visionEnabled:false, imageEnabled:false, imageSeparate:false, imageUrl:'', imageModel:''}
   };
 }
 

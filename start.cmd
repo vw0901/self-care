@@ -1,5 +1,5 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-node server.js
+call npm.cmd start
 if errorlevel 1 pause

@@ -27,15 +27,6 @@ p {
   display: none !important;
 }
 
-#world {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  image-rendering: pixelated;
-  pointer-events: none;
-}
-
 body {
   min-height: 100svh;
 }
@@ -51,20 +42,6 @@ main {
   background: var(--paper);
   overflow: hidden;
   box-shadow: inset 0 0 0 3px #eca752, inset 0 0 0 5px #fff6cc;
-}
-
-.meadow body {
-  display: grid;
-  place-items: center;
-  padding: 12px 8px 20px;
-}
-
-.meadow .frame {
-  width: min(100%, calc(400px * var(--scale)));
-  height: min(calc(100svh - 32px), calc(422px * var(--scale)));
-  border: 4px solid var(--ink);
-  border-radius: 11px;
-  box-shadow: 0 4px #995131, 0 7px var(--ink);
 }
 
 #welcome,
@@ -172,9 +149,6 @@ header,
   background: var(--teal);
   border-bottom: 3px solid var(--ink);
   user-select: none;
-}
-
-.desktop #bar {
   app-region: drag;
   padding-right: calc(100% - env(titlebar-area-width, 100%) + 8px);
 }
@@ -193,6 +167,21 @@ h1 {
   text-shadow: 1px 2px #182e36;
 }
 
+#bar:has(#panelLock[aria-pressed="true"]:not([hidden])) {
+  app-region: no-drag;
+}
+
+#panelLock {
+  width: 32px;
+  height: 28px;
+}
+
+#panelLock[aria-pressed="true"] [data-icon="unlock"],
+#panelLock[aria-pressed="false"] [data-icon="lock"] {
+  display: none;
+}
+
+#panelLock,
 #zoom {
   display: flex;
   background: #163f40;
@@ -206,6 +195,7 @@ h1 {
   font-size: 17px;
 }
 
+#panelLock:hover,
 #zoom button:hover {
   background: #407c71;
   text-decoration: none;
@@ -218,7 +208,8 @@ h1 {
 
 @media (max-width: 390px) {
   #bar {
-    padding: 0 6px;
+    padding-left: 6px;
+    padding-block: 0;
     gap: 3px;
   }
 
@@ -288,7 +279,10 @@ nav svg {
 /* Fit the 72:58 scene after reserving the name, meters, and padding. */
 .hero .pad {
   width: clamp(215px, min(100cqw, calc(124cqh - 123px)), 740px);
+  /* Keep the entire scene in view at high zoom. The meters can scroll below it. */
+  max-width: min(calc(100cqw / var(--scale)), calc(124cqh / var(--scale) - 50px));
   padding: 10px 12px 12px;
+  padding-inline: clamp(4px, 72px - 60px * var(--scale), 12px);
   zoom: var(--scale);
 }
 
@@ -528,15 +522,97 @@ select:focus-visible {
   box-shadow: inset 0 3px #85dcfc, inset 0 -3px #4063ba;
 }
 
-.gear {
+.gear > section {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 9px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.slot span {
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.gear > section::before {
+  content: attr(aria-label);
+  align-self: center;
+  text-align: center;
+  font-size: 13px;
+  color: #78533d;
+}
+
+.gear section:last-child {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+#trying {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 3px 7px;
+  background: #285c58;
+  color: #fff6bc;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.commit {
+  position: sticky;
+  bottom: 0;
+  padding: 8px 0;
+  background: var(--paper);
+  border-top: 2px dashed #cd985f;
+  z-index: 1;
+}
+
+#body .stack {
+  grid-template-columns: minmax(0,1fr);
+  overflow-wrap: anywhere;
+}
+
+#body :is(select,input) {
+  max-width: 100%;
+}
+
+#body .compact select {
+  height: 32px;
+  padding-block: 3px;
+}
+
+#body .compact {
+  align-items: end;
+}
+
+#body .compact button {
+  height: 32px;
+}
+
+.compact button {
+  padding: 4px;
+  font-size: 13px;
 }
 
 .gear button {
-  padding: 7px 0;
-  gap: 3px;
+  padding: 3px 0;
+  gap: 1px;
+  line-height: 1.15;
+}
+
+#role.stack {
+  gap: 7px;
+  padding-block: 8px;
+}
+
+#role .row > button {
+  padding-block: 4px 5px;
+}
+
+#role .rule.line {
+  margin-top: 2px;
+  padding-top: 6px;
 }
 
 .slot {
@@ -553,8 +629,8 @@ select:focus-visible {
 }
 
 .slot svg {
-  width: 40px;
-  height: 40px;
+  width: 24px;
+  height: 24px;
   filter: drop-shadow(1px 2px 0 #a26d4355);
 }
 
@@ -563,7 +639,12 @@ select:focus-visible {
   filter: sepia(.8);
 }
 
-.slot.empty:after {
+.slot:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+.slot.empty:enabled:after {
   content: '+';
   position: absolute;
   right: 4px;
@@ -572,7 +653,7 @@ select:focus-visible {
   color: #755037;
 }
 
-.slot:hover {
+.slot:enabled:hover {
   background: #ffe18f;
   text-decoration: none;
 }
@@ -1026,8 +1107,68 @@ dialog > .line button {
   border-bottom: 1px dashed #bf8e59;
 }
 
+#modal:has(.makeover) {
+  padding-block: 8px;
+}
+
+#modal:has(.makeover) > .line {
+  padding-bottom: 5px;
+  margin-bottom: 5px;
+}
+
+#body .stack:has(.makeover) {
+  gap: 7px;
+}
+
+.makeover select, #features select, #features input {
+  padding: 4px 7px;
+  height: 32px;
+}
+
+#features label {
+  gap: 1px;
+}
+
+.makeover, #features, .tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+
+.makeover {
+  grid-template-columns: minmax(80px, 32%) 1fr;
+  align-items: center;
+}
+
+.tabs {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+#body .tabs button {
+  padding: 4px 0;
+}
+
+.tabs button[aria-pressed=true] {
+  color: white;
+  background: var(--teal);
+}
+
+.rotate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rotate button {
+  color: #285c58;
+  background: #f3cf8e;
+  padding: 5px 9px;
+  border-radius: 4px;
+}
+
 #body .avatar {
-  width: 130px;
+  width: min(100%, 104px);
   image-rendering: pixelated;
   margin: auto;
   border: 3px solid var(--ink);

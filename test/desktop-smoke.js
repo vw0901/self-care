@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import electron from 'electron';
+import {checkAppearance,checkCharacter,wardrobeSheet} from './character.js';
 
 // This file is a test entry point only. Both launches use the same disposable profile.
 if(!process.versions.electron){
@@ -18,7 +19,7 @@ if(!process.versions.electron){
       assert.equal(result.status,0,result.stderr);
       assert.match(result.stdout,new RegExp('OK '+phase),result.stderr);
     }
-    console.log('桌面测试通过：侧栏开关、双窗尺寸和缩放同步、吸附与分离、草稿保留、离线建档、初始评估、消费确认、重启恢复、照片发送确认和 AI 故障重试。');
+    console.log('桌面测试通过，覆盖双窗锁定、缩放、日志和试穿草稿、捏人、103 款衣物、8 种穿法、并发保存、离线建档、初评、消费确认、重启、照片分部位应用、模拟生图及 AI 故障重试。');
   }finally{rmSync(dir,{recursive:true,force:true,maxRetries:5})}
 }else{
   const {app,session,BrowserWindow,screen}=electron;
@@ -27,6 +28,17 @@ if(!process.versions.electron){
   assert(process.argv.includes('--user-data-dir='+app.getPath('userData')));
   const calls=[];
   globalThis.fetch=async(url,options)=>{
+    if(url.endsWith('/images/generations')){
+      assert.equal(JSON.parse(options.body).model,'drawing');
+      const bitmap=Buffer.alloc(48*32*4);
+      for(let n=0;n<5;n++)for(let y=4;y<12;y++)for(let x=4;x<12;x++){
+        const offset=(48*((n>2?16:0)+y)+n%3*16+x)*4;
+        bitmap.writeUInt32BE(0x8855ddff,offset);
+      }
+      const image=electron.nativeImage.createFromBitmap(bitmap,{width:48,height:32});
+      calls.push({url,model:'drawing'});
+      return Response.json({data:[{b64_json:image.toPNG().toString('base64')}]});
+    }
     const {model,messages}=JSON.parse(options.body);
     calls.push({url,model});
     if(model!=='vision')throw Error('模拟文字服务不可用');
@@ -50,22 +62,32 @@ if(!process.versions.electron){
           const end=Date.now()+8000;
           while(Date.now()<end){
             const side=BrowserWindow.getAllWindows().find(w=>w!==window);
-            if(side?.isVisible()&&await side.webContents.executeJavaScript(`!document.getElementById('${group}').hidden`)){
+            // The active tab and panel content arrive in different renderer processes.
+            if(side?.isVisible() &&
+                await side.webContents.executeJavaScript(`!document.getElementById('${group}').hidden`) &&
+                await page.executeJavaScript(`document.querySelector('nav [aria-pressed=true]')?.dataset.panel`)===group){
               assert.deepEqual(window.getBounds(),original,'切换功能不应移动或缩放人物窗');
               assert.equal(BrowserWindow.getAllWindows().length,2);
-              assert.equal(await page.executeJavaScript(`document.querySelector('nav [aria-pressed=true]')?.dataset.panel`),group);
               return side;
             }
             await new Promise(resolve=>setTimeout(resolve,50));
           }
-          throw Error('未打开功能窗口 '+group);
+          throw Error('功能窗口和人物窗高亮未同步到 '+group);
         };
         const side=await choose('role',phase==='create');
+        const capture=async(w,name)=>{
+          if(process.env.PIXEL_CAPTURE!=='1'||phase!=='create')return;
+          await w.webContents.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+          writeFileSync(join(import.meta.dirname,'..','docs',name+'.png'),(await w.webContents.capturePage()).toPNG());
+        };
         assert.deepEqual(side.getSize(),window.getSize(),'功能窗初始尺寸应与人物窗一致');
         assert.equal(side.webContents.getURL(),'pixel://journal/index.html?tools');
         assert(!side.isMaximizable()&&!side.isMinimizable());
         await run(side,async({el,wait})=>{
-          if(el('#bar button')||navigator.windowControlsOverlay.visible)throw Error('功能窗应只保留可拖动标题');
+          const lock=el('#panelLock');
+          if(!lock||lock.hidden||lock.ariaPressed!=='true')throw Error('功能窗应默认上锁');
+          if(el('#bar button:not(#panelLock)')||navigator.windowControlsOverlay.visible)throw Error('功能窗只应显示锁按钮');
+          if(innerWidth-lock.getBoundingClientRect().right>16||getComputedStyle(lock).appRegion!=='no-drag')throw Error('锁按钮应在右上角且可点击');
           await wait(()=>getComputedStyle(el('#tools')).zoom==='1.1','功能窗未继承人物窗缩放');
           window.dispatchEvent(new KeyboardEvent('keydown',{key:'-',ctrlKey:true}));
         });
@@ -75,6 +97,12 @@ if(!process.versions.electron){
         await run(side,async({el,wait})=>{
           await wait(()=>getComputedStyle(el('#tools')).zoom==='1','还原缩放未同步');
         });
+        if(phase==='create')await run(window,checkCharacter);
+        else await run(side,checkAppearance);
+        if(phase==='create' && process.env.PIXEL_CAPTURE==='1'){
+          const png=await page.executeJavaScript('('+wardrobeSheet+')()');
+          writeFileSync(join(import.meta.dirname,'..','docs','wardrobe-sheet.png'),Buffer.from(png,'base64'));
+        }
         const area=screen.getDisplayMatching(original).workArea;
         if(original.x+original.width+side.getSize()[0]+10<=area.x+area.width){
           assert(side.getBounds().x>=original.x+original.width,'功能窗口应在人物右侧');
@@ -84,6 +112,79 @@ if(!process.versions.electron){
           await wait(()=>el('#name').textContent==='旅人','名片没有同步到人物窗');
           if(el('#direction').textContent!=='右侧'||el('#modal').open)throw Error('人物展示被更改');
         });
+        if(phase==='create'){
+          await run(side,async({el,click,wait})=>{
+            await click('#profileToggle');
+            await wait(()=>el('#toast').hidden,'名片保存提示未消失');
+          });
+          await capture(side,'wardrobe');
+          await run(side,async({el,click})=>{
+            await click('#profileToggle');
+            await click('[data-act=fit]');
+            const previous=window.confirm;
+            let warned=false;
+            window.confirm=message=>{warned=message.includes('王冠');return false};
+            try {
+              await click('[data-key=crown]');
+              el('#slotSelect').value='outer';
+              el('#slotSelect').dispatchEvent(new Event('change'));
+              await click('[data-key=hoodie]');
+              await click('[data-act=way][data-key="1"]');
+              if(!warned||!el('.chosen[data-act=way][data-key="0"]'))throw Error('取消冲突没有保持穿法');
+              await click('[data-act=cancelFit]');
+              await click('[data-act=fit]');
+            } finally { window.confirm=previous; }
+            for(const [k,id] of [['shoes','sneakers'],['inner','shirt'],['outer','jacket']]){
+              el('#slotSelect').value=k;
+              el('#slotSelect').dispatchEvent(new Event('change'));
+              await click('[data-act=wear][data-key='+id+']');
+            }
+          });
+          await run(window,async({el,click,wait})=>{
+            await wait(()=>!el('#trying').hidden,'未显示试穿');
+            await click('[data-act=prev]');
+            await click('[data-act=prev]');
+            if(el('#direction').textContent!=='正面')throw Error('试穿时无法转身');
+          });
+          await capture(window,'trying');
+          await capture(side,'fitting');
+          await run(side,async({el,click})=>{
+            await click('[data-act=way][data-key="1"]');
+            if(!el('.chosen[data-act=way][data-key="1"]'))throw Error('切换穿法无效');
+          });
+          const hidden=once(side,'hide');
+          side.close();
+          await hidden;
+          await run(window,async({el,wait})=>await wait(()=>el('#trying').hidden,'收起后预览残留'));
+          await choose('role');
+          await run(side,async({el,click})=>{
+            await click('[data-act=fit]');
+            if(!el('.chosen[data-act=way][data-key="1"]'))throw Error('收起后穿法草稿丢失');
+          });
+          await choose('log');
+          await run(window,async({el,wait})=>await wait(()=>el('#trying').hidden,'切换后预览残留'));
+          await choose('role');
+          await run(side,async({el,click,wait})=>{
+            await click('#gear [data-key=outer]');
+            await click('[data-key=trench]');
+            await wait(()=>!el('#modal').open,'快捷换装失败');
+            await click('[data-act=fit]');
+            if(!el('.chosen[data-key=trench]'))throw Error('快捷选择未覆盖旧草稿');
+            el('#slotSelect').value='shoes';
+            el('#slotSelect').dispatchEvent(new Event('change'));
+            if(!el('.chosen[data-key=sneakers]'))throw Error('其他部位草稿丢失');
+            await click('[data-act=cancelFit]');
+            if(!el('#gear [title=旅行靴]')||!el('#gear [title=风衣]'))throw Error('取消未回到快捷搭配');
+            await click('[data-act=fit]');
+            await click('[data-key=sneakers]');
+            const {rev}=await window.pixelJournal.request();
+            await window.pixelJournal.request({type:'equip',slot:'inner',id:'shirt',rev});
+            await click('[data-act=saveFit]');
+            await wait(()=>el('#toast').textContent.includes('内搭'),'并发冲突未提示');
+            await click('[data-act=saveFit]');
+            await wait(()=>!el('#modal').open&&el('#gear [title=衬衫]')&&el('#gear [title=运动鞋]'),'整套保存失败');
+          });
+        }
         assert.equal(await choose('log'),side);
         await run(side,async({el,wait})=>{
           await wait(()=>document.activeElement===el('#message'),'日志未聚焦');
@@ -121,10 +222,27 @@ if(!process.versions.electron){
           await run(side,preparePhoto);
           assert.deepEqual(calls,[],'确认之前不得发送照片');
           await run(side,confirmPhoto);
+          await run(side,async({el,click,wait})=>{
+            await click('[data-act=library]');
+            await click('#newMaterial');
+            el('#template').value='jacket';
+            el('#materialName').value='紫色夹克';
+            el('#prompt').value='紫色星星';
+            await click('#render');
+            await wait(()=>el('#sample'),'未能生成五视图夹克');
+            await click('#right');
+            await click('#pose');
+            await click('#star');
+            await wait(()=>el('#star').textContent==='取消收藏','收藏失败');
+            await click('#add');
+            await wait(()=>!el('#modal').open,'未加入衣柜');
+            if(!el('#gear [title=风衣]'))throw Error('入柜改变了当前穿搭');
+          });
           await choose('log');
           await run(side,retry);
           assert.deepEqual(calls,[
             {url:'https://vision.invalid/v1/chat/completions',model:'vision'},
+            {url:'https://text.invalid/v1/images/generations',model:'drawing'},
             {url:'https://text.invalid/v1/chat/completions',model:'text'}
           ]);
         }
@@ -184,8 +302,31 @@ async function docking(window,side,area){
   if(area.height>=box.height*2+4)assert(box.y>=area.y+box.height,'右侧空间不足时应优先吸附在下方');
   else if(pos[0]-area.x>=box.width+4)assert(box.x+box.width<=pos[0]);
 
+  const toggleLock=async locked=>{
+    side.focus();
+    await side.webContents.executeJavaScript(`(${inWindow})(async({wait})=>{
+      await wait(()=>document.hasFocus()&&innerWidth===${side.getContentSize()[0]},'等待功能窗聚焦并完成布局');
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    })`);
+    const point=await side.webContents.executeJavaScript(`(()=>{
+      const rect=document.getElementById('panelLock').getBoundingClientRect();
+      return {x:Math.round(rect.x+rect.width/2),y:Math.round(rect.y+rect.height/2)};
+    })()`);
+    side.webContents.sendInputEvent({type:'mouseMove',...point});
+    for(const type of ['mouseDown','mouseUp']){
+      side.webContents.sendInputEvent({type,...point,button:'left',clickCount:1});
+    }
+    await side.webContents.executeJavaScript(`(${inWindow})(async({el,wait})=>{
+      await wait(()=>el('#panelLock').ariaPressed==='${locked}','未能切换锁状态到 ${locked}');
+      if(getComputedStyle(el('#bar')).appRegion!=='${locked?'no-drag':'drag'}')throw Error('标题栏拖动区域未同步');
+    })`);
+    assert.equal(side.isMovable(),!locked);
+    assert.equal(side.isResizable(),!locked);
+  };
+  assert(!side.isMovable()&&!side.isResizable(),'锁定后不能单独移动或调整大小');
   // Electron's programmatic moves omit the native drag start/end events.
   const drag=(x,y)=>{
+    assert(side.isMovable());
     side.emit('will-move');
     side.setPosition(x,y);
     side.emit('moved');
@@ -208,20 +349,39 @@ async function docking(window,side,area){
   window.setSize(380,360);
   await aligned('right');
   if(area.height>=740){
+    await toggleLock(false);
     drag(area.x+14,area.y+380);
     await aligned('bottom');
+    await toggleLock(true);
     window.setPosition(area.x+22,area.y+2);
     await aligned('bottom');
   }
   const a=window.getBounds();
+  await toggleLock(false);
   drag(a.x+a.width+14,a.y+10);
   await aligned('right');
+  await toggleLock(true);
+  await aligned('right');
+  await toggleLock(false);
+  const detached=side.getBounds();
+  window.setPosition(area.x+30,area.y+15);
+  assert.deepEqual(side.getBounds(),detached,'解锁后即使还在边缘也不应跟随');
   drag(a.x+105,a.y+65);
-  const free=side.getPosition();
+  side.setSize(360,340);
+  const free=side.getBounds();
   window.setPosition(area.x+5,area.y+5);
-  assert.deepEqual(side.getPosition(),free,'拖离后功能窗不应跟随');
+  await window.webContents.executeJavaScript("document.querySelector('[data-panel=settings]').click()");
+  await side.webContents.executeJavaScript(`(${inWindow})(async({el,wait})=>{
+    await wait(()=>!el('#settings').hidden,'设置未打开');
+    if(el('#panelLock').ariaPressed!=='false')throw Error('切换菜单应保留解锁状态');
+  })`);
+  assert.deepEqual(side.getBounds(),free,'解锁时切换菜单应保留位置和尺寸');
+  await toggleLock(true);
+  await aligned('right');
   if(area.height>=740){
+    await toggleLock(false);
     drag(area.x+12,area.y+360+13);
+    await toggleLock(true);
     await aligned('bottom');
     const hidden=once(side,'hide');
     side.close();
@@ -235,6 +395,9 @@ async function docking(window,side,area){
 
 async function configure({el,click,wait}){
   await click('#online');
+  await click('#visionEnabled');
+  await click('#imageEnabled');
+  el('#imageModel').value='drawing';
   await click('#separate');
   for(const type of ['text','vision']){
     el('#'+type+'Url').value='https://'+type+'.invalid/v1';
@@ -245,23 +408,31 @@ async function configure({el,click,wait}){
 }
 
 async function preparePhoto({el,click,wait}){
-  if(el('#profile').hidden)await click('#profileToggle');
+  await click('[data-act=reference]');
   const data=new DataTransfer();
   const blob=await new Promise(resolve=>el('#actor').toBlob(resolve));
   data.items.add(new File([blob],'pixel.png',{type:'image/png'}));
-  el('#file').files=data.files;
-  el('#file').dispatchEvent(new Event('change'));
-  await wait(()=>el('#preview img'),'未能预览测试图片');
-  await click('[data-act=generate]');
+  el('#referenceFile').files=data.files;
   if(!el('#body').textContent.includes('https://vision.invalid'))throw Error('确认框缺少照片发送目标');
   await click('#modal [data-act=close]');
   await wait(()=>!el('#modal').open,'无法取消照片发送');
 }
 
 async function confirmPhoto({el,click,wait}){
-  await click('[data-act=generate]');
-  await click('[data-act=sendPhoto]');
+  await click('[data-act=reference]');
+  const data=new DataTransfer();
+  const blob=await new Promise(resolve=>el('#actor').toBlob(resolve));
+  data.items.add(new File([blob],'pixel.png',{type:'image/png'}));
+  el('#referenceFile').files=data.files;
+  const before=await window.pixelJournal.request();
+  await click('#sendPhoto');
+  await wait(()=>el('#applyPhoto'),'未收到照片识别结果');
+  if((await window.pixelJournal.request()).rev!==before.rev)throw Error('识别改写了角色');
+  await click('#use-skin');
+  await click('#applyPhoto');
   await wait(()=>!el('#modal').open,'照片生成角色失败');
+  const {state}=await window.pixelJournal.request();
+  if(state.photo!==before.state.photo||state.look.skin!==before.state.look.skin||state.look.hairColor!=='#443322')throw Error('未按部位应用');
 }
 
 async function retry({el,click,wait}){
@@ -277,13 +448,13 @@ async function retry({el,click,wait}){
 async function home({phase,el,wait,click}){
   if(typeof window.require!=='undefined'||typeof window.process!=='undefined'||!window.pixelJournal)throw Error('窗口隔离失败');
   if(Object.keys(window.pixelJournal).sort().join(',')!=='open,request')throw Error('页面只应访问存档接口');
-  if(performance.getEntriesByType('resource').some(r=>r.name.endsWith('/meadow.js')))throw Error('桌面窗口加载了网页背景');
+  if(performance.getEntriesByType('resource').some(r=>!r.name.startsWith('pixel://journal/')))throw Error('窗口未使用应用内资源');
   if(phase==='create'){
     await wait(()=>!el('#welcome').hidden,'缺少首次选择');
     await click('#createSave');
   }
   await wait(()=>!el('#windows').hidden,'人物未显示');
-  if(el('#world')||el('#tools').getClientRects().length||el('#modal').open)throw Error('人物窗应只显示人物和侧栏');
+  if(document.querySelector('body > canvas')||el('#tools').getClientRects().length||el('#modal').open)throw Error('人物窗应只显示人物和侧栏');
   if(!navigator.windowControlsOverlay.visible)throw Error('未启用系统窗口按钮');
   const width=el('#actor').getBoundingClientRect().width;
   await click('[data-zoom="-10"]');
@@ -313,7 +484,7 @@ async function role({phase,el,wait,click}){
   await click('#profile [data-act=profile]');
   await click('#profileToggle');
   if(phase==='create'){
-    await click('#gear [data-key="0"]');
+    await click('#gear [data-key="hat"]');
     await click('[data-act=wear][data-key=cap]');
     await wait(()=>!el('#modal').open&&el('#gear [title=棒球帽]'),'装备后角色未刷新');
     await click('#gear [title=棒球帽]');

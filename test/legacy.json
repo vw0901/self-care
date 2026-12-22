@@ -1,0 +1,106 @@
+{
+  "name": "测试旅人",
+  "gender": "未设置",
+  "photo": "data:image/jpeg;base64,AAAA",
+  "hp": 65,
+  "mp": 68,
+  "method": "对话",
+  "baseEvents": [
+    {
+      "id": "941fd700-8d71-47f8-a646-7730197332e3",
+      "summary": "起床",
+      "date": "2026-12-22",
+      "kind": "初始评估"
+    }
+  ],
+  "money": 12345,
+  "daily": 210,
+  "left": 210,
+  "date": "2026-12-22",
+  "look": {
+    "hair": "long",
+    "hairColor": "#764535",
+    "skin": "#fedcba",
+    "face": "square",
+    "beard": true
+  },
+  "equipped": [
+    null,
+    "glasses",
+    "67015f86-aa55-4cf3-a362-d0b9226624d1",
+    "a7e456c5-7eb4-46db-8391-f1d3c950e579",
+    "book",
+    "boots"
+  ],
+  "items": [
+    {
+      "slot": 2,
+      "id": "67015f86-aa55-4cf3-a362-d0b9226624d1",
+      "base": "sweater",
+      "name": "绿条纹",
+      "info": "旧版内搭",
+      "color": "#446655"
+    },
+    {
+      "slot": 3,
+      "id": "a7e456c5-7eb4-46db-8391-f1d3c950e579",
+      "base": "bag",
+      "name": "蓝背包",
+      "info": "旧版背包",
+      "color": "#334455"
+    }
+  ],
+  "logs": [
+    {
+      "id": "sample",
+      "text": "午睡半小时，花了12元",
+      "source": "local",
+      "at": 1797929348971,
+      "events": [
+        {
+          "summary": "午睡半小时",
+          "date": "2026-12-22",
+          "part": "",
+          "kind": "午睡",
+          "hp": 6,
+          "mp": 4,
+          "money": 0,
+          "minutes": 30,
+          "state": "new",
+          "match": "",
+          "id": "7738bd25-8854-4ee5-aba6-b9f2f11dd99a"
+        },
+        {
+          "summary": "花了12元",
+          "date": "2026-12-22",
+          "part": "",
+          "kind": "资源",
+          "hp": 0,
+          "mp": 0,
+          "money": -1200,
+          "minutes": 0,
+          "state": "new",
+          "match": "",
+          "id": "6bd467ee-4253-4dd4-a0dc-b09f8d13f156"
+        }
+      ],
+      "hp": 6,
+      "mp": 4,
+      "paid": 0,
+      "spent": 0,
+      "requested_hp": 6,
+      "requested_mp": 4,
+      "money": -1200,
+      "minutes": 30,
+      "ticket": "369c0d0e-6ac8-42e5-b3e0-1172fde40adf"
+    }
+  ],
+  "settings": {
+    "url": "",
+    "model": "",
+    "separate": false,
+    "visionUrl": "",
+    "visionModel": "",
+    "online": false
+  }
+}

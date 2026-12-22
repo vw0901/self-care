@@ -8,7 +8,6 @@
   <script type="module" src="/main.js"></script>
 </head>
 <body>
-<canvas id="world" aria-hidden="true"></canvas>
 <main class="frame">
  <header id="bar">
   <h1><i data-icon="leaf"></i><span id="caption">像素小记</span></h1>
@@ -17,6 +16,9 @@
    <button data-zoom="0" aria-label="还原缩放" title="还原 (Ctrl 0)">100%</button>
    <button data-zoom="10" aria-label="放大内容" title="放大 (Ctrl +)">＋</button>
   </div>
+  <button id="panelLock" hidden aria-label="锁定并跟随人物窗" aria-pressed="true">
+   <i data-icon="lock"></i><i data-icon="unlock"></i>
+  </button>
  </header>
  <section id="welcome" aria-labelledby="welcomeTitle" hidden>
   <div class="intro">
@@ -47,6 +49,7 @@
      <button class="turn" data-act="prev" aria-label="向左转">◀</button>
      <button class="turn next" data-act="next" aria-label="向右转">▶</button>
      <span id="direction"></span>
+     <span id="trying" hidden>试穿中</span>
     </div>
     <div class="meters">
      <div><i data-icon="heart"></i>HP<div class="track"><div id="hp"></div></div><span><b id="hpNum">70</b>/100</span></div>
@@ -61,10 +64,12 @@
     <button class="plain" data-act="profile" id="profileToggle" aria-expanded="false"><i data-icon="id"></i>个人名片</button>
     <button class="plain" data-act="init" id="setup">初始评估</button>
    </div>
+   <div class="row"><button class="plain" data-act="look"><i data-icon="mirror"></i>调整外观</button>
+   <button class="plain" data-act="library">素材库</button>
+   <button class="plain" data-act="reference">识别照片</button></div>
    <section id="profile" aria-label="个人名片" hidden></section>
-   <div class="line rule"><b>当前装备</b><button class="mini" data-act="wardrobe"><i data-icon="chest"></i>装备库</button></div>
+   <div class="line rule"><b>快捷换装</b><button class="mini" data-act="wardrobe"><i data-icon="chest"></i>装备库</button><button class="primary" data-act="fit">进入试衣间</button></div>
    <div class="gear" id="gear"></div>
-   <button class="plain" data-act="look"><i data-icon="mirror"></i>调整外观</button>
   </section>
   <section id="log" hidden>
    <div class="line"><b>事件日志</b><button class="mini" data-act="history" id="history">历史记录</button></div>
@@ -81,5 +86,4 @@
  </div>
 </main>
 <div id="toast" role="status" hidden></div>
-<noscript>请启用 JavaScript 后打开像素小记。</noscript>
 </body></html>
