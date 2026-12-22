@@ -129,11 +129,18 @@ function finish(text = '') {
 }
 
 const textures = new Map<string,string[]>()
-async function loadTextures(ids: (string|undefined)[]) {
+async function loadTextures() {
+  // Closing a preview restores the saved outfit without fetching a new snapshot.
+  const worn = new Set([...Object.values(state.equipped), ...Object.values(previewState?.equipped ?? {})])
+  const ids = [
+    ...Object.values(state.parts ?? {}), ...Object.values(previewState?.parts ?? {}),
+    ...state.items.filter(i => worn.has(i.id)).map(i => i.material),
+    ...(previewState?.items ?? []).map(i => i.material)
+  ]
   await Promise.all([...new Set(ids)].map(async id => {
     if(!id || textures.has(id)) return
     const result = await desktop.request({type:'materialGet',id,rev})
-    if(result.material) textures.set(id,result.material.tiles)
+    if(result.material && result.rev === rev) textures.set(id,result.material.tiles)
   }))
 }
 let inventory: Item[] = [], equipped: Record<string, Item | undefined> = {}
@@ -210,10 +217,7 @@ async function request(type?: string, data: object = {}): Promise<ResponseData> 
   hasVisionKey = result.hasVisionKey
   hasImageKey = result.hasImageKey
   if (last && result.rev!==lastRev) textures.clear()
-  const shownIds = Object.values(previewState?.equipped??state.equipped)
-  await loadTextures([...Object.values(previewState?.parts??state.parts??{}),
-    ...state.items.filter(i=>shownIds.includes(i.id)).map(i=>i.material),
-    ...(previewState?.items??[]).map(i=>i.material)])
+  await loadTextures()
   paintGame(last)
   if (last && !isPanel && (last.hp !== state.hp || last.mp !== state.mp)) {
     const delta = document.createElement('div')
@@ -943,11 +947,7 @@ if (!isPanel) {
   }
   window.addEventListener('preview',e => {
     previewState = (e as CustomEvent<Preview|null>).detail
-    if(previewState) {
-      const ids=Object.values(previewState.equipped)
-      void loadTextures([...Object.values(previewState.parts??{}),...inventory.filter(i=>ids.includes(i.id)).map(i=>i.material),
-        ...(previewState.items??[]).map(i=>i.material)]).then(paint)
-    }
+    if(previewState) void loadTextures().then(paint)
     paint()
   })
   window.addEventListener('journalchange', changed)

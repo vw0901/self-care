@@ -28,12 +28,18 @@ if(!process.versions.electron){
   assert(process.argv.includes('--user-data-dir='+app.getPath('userData')));
   const calls=[];
   globalThis.fetch=async(url,options)=>{
+    if(url.endsWith('/images/edits')){
+      calls.push({url,model:options.body.get('model')});
+      throw Error('模拟图片编辑服务不可用');
+    }
     if(url.endsWith('/images/generations')){
-      assert.equal(JSON.parse(options.body).model,'drawing');
+      const {model,prompt}=JSON.parse(options.body);
+      assert.equal(model,'drawing');
+      const color=prompt.includes('绿色星星')?0x33cc77ff:0x8855ddff;
       const bitmap=Buffer.alloc(48*32*4);
       for(let n=0;n<5;n++)for(let y=4;y<12;y++)for(let x=4;x<12;x++){
         const offset=(48*((n>2?16:0)+y)+n%3*16+x)*4;
-        bitmap.writeUInt32BE(0x8855ddff,offset);
+        bitmap.writeUInt32BE(color,offset);
       }
       const image=electron.nativeImage.createFromBitmap(bitmap,{width:48,height:32});
       calls.push({url,model:'drawing'});
@@ -43,7 +49,7 @@ if(!process.versions.electron){
     calls.push({url,model});
     if(model!=='vision')throw Error('模拟文字服务不可用');
     assert.match(messages.at(-1).content[1].image_url.url,/^data:image\/jpeg;base64,/);
-    const content=JSON.stringify({hair:'short',face:'round',skin:'#ffcc99',hairColor:'#443322'});
+    const content=JSON.stringify({hair:'short',face:'round',skin:'#ffcc99',hairColor:'#443322',clothing:[{base:'jacket'}]});
     return Response.json({choices:[{message:{content}}]});
   };
   app.once('ready',()=>session.defaultSession.enableNetworkEmulation({offline:true}));
@@ -222,6 +228,13 @@ if(!process.versions.electron){
           await run(side,preparePhoto);
           assert.deepEqual(calls,[],'确认之前不得发送照片');
           await run(side,confirmPhoto);
+          // From the side the arm and backpack strap can cover the open jacket.
+          await run(window,async({el,click,wait})=>{
+            await wait(()=>el('#trying').hidden,'应用照片后预览未结束');
+            await click('[data-act=prev]');
+            await click('[data-act=prev]');
+            await wait(()=>el('#direction').textContent==='正面','检查夹克前未能转到正面');
+          });
           await run(side,async({el,click,wait})=>{
             await click('[data-act=library]');
             await click('#newMaterial');
@@ -237,11 +250,39 @@ if(!process.versions.electron){
             await click('#add');
             await wait(()=>!el('#modal').open,'未加入衣柜');
             if(!el('#gear [title=风衣]'))throw Error('入柜改变了当前穿搭');
+            const {state}=await window.pixelJournal.request();
+            const jacket=state.items.find(i=>i.name==='紫色夹克');
+            await click('#gear [data-key=outer]');
+            await click('[data-act=wear][data-key="'+jacket.id+'"]');
+            await wait(()=>!el('#modal').open&&el('#gear [title=紫色夹克]'),'未穿上素材夹克');
+          });
+          await run(window,async({el,wait,actorHasColor})=>{
+            await wait(()=>el('#trying').hidden&&actorHasColor(0xdd5588),'人物窗未显示首次穿上的紫色夹克');
+          });
+          await run(side,async({el,click,wait})=>{
+            await click('[data-act=library]');
+            await click('#newMaterial');
+            el('#template').value='jacket';
+            el('#materialName').value='绿色夹克';
+            el('#prompt').value='绿色星星';
+            await click('#render');
+            await wait(()=>el('#sample'),'未能预览第二件夹克');
+            await click('#star');
+            await wait(()=>el('#star').textContent==='取消收藏','第二件夹克收藏失败');
+          });
+          await run(window,async({el,wait,actorHasColor})=>{
+            await wait(()=>!el('#trying').hidden&&actorHasColor(0x77cc33),'人物窗未显示预览中的绿色夹克');
+          });
+          await run(side,async({click})=>await click('#modal [data-act=close]'));
+          await run(window,async({el,wait,actorHasColor})=>{
+            await wait(()=>el('#trying').hidden&&actorHasColor(0xdd5588),'退出收藏预览后未恢复紫色夹克素材');
           });
           await choose('log');
           await run(side,retry);
           assert.deepEqual(calls,[
             {url:'https://vision.invalid/v1/chat/completions',model:'vision'},
+            {url:'https://text.invalid/v1/images/edits',model:'drawing'},
+            {url:'https://text.invalid/v1/images/generations',model:'drawing'},
             {url:'https://text.invalid/v1/images/generations',model:'drawing'},
             {url:'https://text.invalid/v1/chat/completions',model:'text'}
           ]);
@@ -285,7 +326,15 @@ async function inWindow(test,phase){
     // Let the click handler finish before simulating another user interaction.
     await new Promise(resolve=>setTimeout(resolve,0));
   }
-  await test({el,click,wait,phase});
+  function actorHasColor(rgb){
+    const canvas=el('#actor');
+    const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+    for(let i=0;i<pixels.length;i+=4){
+      if((pixels[i]<<16|pixels[i+1]<<8|pixels[i+2])===rgb)return true;
+    }
+    return false;
+  }
+  await test({el,click,wait,phase,actorHasColor});
 }
 
 async function docking(window,side,area){
@@ -429,10 +478,23 @@ async function confirmPhoto({el,click,wait}){
   await wait(()=>el('#applyPhoto'),'未收到照片识别结果');
   if((await window.pixelJournal.request()).rev!==before.rev)throw Error('识别改写了角色');
   await click('#use-skin');
+  el('#method0').value='generate';
+  el('#method0').dispatchEvent(new Event('change'));
+  const previous=window.confirm;
+  window.confirm=message=>message.includes('https://text.invalid/v1')&&message.includes('夹克');
+  try {
+    await click('#generateList');
+    await wait(()=>el('#result0').textContent.includes('可再次确认生成'),'未保留生图失败信息');
+  } finally { window.confirm=previous; }
+  await click('#applyPhoto');
+  await wait(()=>!el('#modal').open||el('#toast').textContent.includes('跳过'),'生图失败后缺少处理提示');
+  if(!el('#modal').open||(await window.pixelJournal.request()).rev!==before.rev)throw Error('生图失败后静默丢弃了选中的衣物');
+  el('#method0').value='skip';
   await click('#applyPhoto');
   await wait(()=>!el('#modal').open,'照片生成角色失败');
   const {state}=await window.pixelJournal.request();
-  if(state.photo!==before.state.photo||state.look.skin!==before.state.look.skin||state.look.hairColor!=='#443322')throw Error('未按部位应用');
+  if(state.equipped.outer!==before.state.equipped.outer||state.photo!==before.state.photo||
+      state.look.skin!==before.state.look.skin||state.look.hairColor!=='#443322')throw Error('未按部位应用');
 }
 
 async function retry({el,click,wait}){

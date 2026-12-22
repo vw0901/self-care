@@ -211,8 +211,9 @@ export function studio(ui:Controls) {
     }
     input('body').querySelectorAll('input,select').forEach(node=>node.addEventListener('change',selected))
     selected()
+    const pending=()=>rows.filter((row,i)=>checked('include'+i) && val('method'+i)==='generate' && !row.material)
     if(enabled && rows.length) on('generateList',async()=>{
-      const todo=rows.filter((row,i)=>checked('include'+i) && val('method'+i)==='generate' && !row.material)
+      const todo=pending()
       if(!todo.length) throw Error('请选择需要生成或重试的衣物')
       const destination=imageHost()
       if(!confirm('将参考照片发送给 '+destination+'，分别生成 '+todo.map(r=>baseItem(r.c.base).name).join('、')+'，可能收费。确认？')) return
@@ -231,6 +232,8 @@ export function studio(ui:Controls) {
       notify('已完成本次处理，请核对各部位')
     })
     on('applyPhoto',async()=>{
+      const missing=pending()
+      if(missing.length) throw Error(missing.map(r=>baseItem(r.c.base).name).join('、')+'尚未生成，请先生成、改用其他方式或跳过')
       const payload=selected()
       if(!payload.clothing.length && !Object.keys(payload.look).length) throw Error('请先选择部位')
       await request('applyPhoto',payload)

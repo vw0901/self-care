@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,mkdtempSync,readFileSync,unlinkSync,rmdirSync} from 'node:fs';
+import {existsSync,mkdtempSync,readFileSync,rmSync,unlinkSync,rmdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {openJournal} from '../service.js';
@@ -39,6 +39,7 @@ function mock(t){
      const e={summary:'午睡',hp:5,mp:3,state:'new',minutes:30};
      if(text==='失败')output={events:[{...e,hp:10000}]};
      else if(text==='无效')output=null;
+     else if(text==='日期异常')output={events:[{...e,date:['2030-05-01']}]};
      else if(text==='回顾')output={events:[{...e,state:'repeat',matchId:history[0].id},e]};
      else output={events:[e]};
    }
@@ -119,6 +120,55 @@ test('AI 格式错误保留原文，离线重试只算一次',async t=>{
  const local=await call('log',{id:'a',editing:true,text:'午睡半小时',offline:true});
  assert.equal(local.state.hp,76);
  assert.equal((await call('log',{id:'a',text:'午睡半小时'})).state.hp,76);
+});
+test('跨日编辑仍按写入日去重，确认的时长差额从今天扣除',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:new Date(2030,4,1,12)});
+ const {call}=client(t);
+ const first=await call('log',{id:'a',text:'上午跑了三公里，看书30分钟'});
+ const original=first.state.logs[0];
+ await call('resolve',{id:'a',ticket:original.ticket,minutes:true});
+ t.mock.timers.tick(86400000);
+ const today=await call('log',{id:'b',text:'上午跑了三公里'});
+ const edit=await call('log',{id:'a',editing:true,text:'我上午跑了三公里，看书45分钟'});
+ const revised=edit.state.logs[0];
+ assert.equal(revised.at,original.at);
+ assert.deepEqual(revised.events.map(e=>[e.date,e.state]),[['2030-05-01','new'],['2030-05-01','new']]);
+ assert.deepEqual([edit.state.hp,edit.state.mp],[today.state.hp,today.state.mp]);
+ assert.equal(revised.minutes,15);
+ const paid=await call('resolve',{id:'a',ticket:revised.ticket,minutes:true});
+ assert.deepEqual([paid.state.date,paid.state.left],['2030-05-02',225]);
+});
+test('跨日重试沿用原文的今天和昨天，AI 与离线分析一致',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:new Date(2030,4,1,12)});
+ const {call}=client(t),{url,requests}=mock(t);
+ await call('settings',config(url));
+ const entries=[{id:'a',text:'今天午睡半小时'},{id:'b',text:'昨天上午跑了三公里'}];
+ for(const entry of entries){
+  globalThis.fetch.mock.mockImplementationOnce(async()=>{throw Error('模拟断网')});
+  const failed=await call('log',entry);
+  assert.equal(failed.state.logs.at(-1).source,'pending');
+ }
+ t.mock.timers.tick(86400000);
+ const ai=await call('log',{...entries[0],editing:true});
+ assert.equal(JSON.parse(requests.at(-1).input).today,'2030-05-01');
+ assert.equal(ai.state.logs[0].events[0].date,'2030-05-01');
+ const local=await call('log',{...entries[1],editing:true,offline:true});
+ assert.equal(local.state.logs[1].events[0].date,'2030-04-30');
+ assert.equal(local.state.date,'2030-05-02');
+});
+test('AI 返回数组日期时回退到记录日期，存档可以正常重开',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'pixel-ai-date-'));
+ const file=join(dir,'journal.sqlite');
+ const first=client(t,file),{url}=mock(t);
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ await first.call('settings',config(url));
+ const created=await first.call('log',{id:'sample',text:'日期异常'});
+ first.close();
+ const next=client(t,file);
+ const {state}=await next.call();
+ next.close();
+ assert.equal(state.logs[0].events[0].date,created.state.date);
+ assert.deepEqual(state,created.state);
 });
 test('拒绝非法接口、非法装备和无效问卷',async t=>{
  const {call}=client(t);

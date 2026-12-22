@@ -212,16 +212,19 @@ async function action(s, a, keys, decode, assets) {
       check(!a.editing || prev, '找不到原记录');
       if (prev && text === prev.text && prev.source !== 'pending') return {repeat: true};
       const source = s.settings.online && !a.offline ? 'ai' : 'local';
+      // Interpret relative dates at entry time, but apply changes to today's resources.
+      const at = prev?.at ?? Date.now();
+      const context = {...s, date: day(at)};
       let events;
       try {
-        events = source === 'ai' ? await analyze(s, text, id, call) : offline(s, text, id);
+        events = source === 'ai' ? await analyze(context, text, id, call) : offline(context, text, id);
       } catch (err) {
-        if (!prev) record(s, {id, text, source: 'pending', events: []});
+        if (!prev) record(s, {id, at, text, source: 'pending', events: []});
         else if (prev.text !== text) throw err;
         return {notice: err.status ? err.message : '分析失败，请重试'};
       }
       if (!s.method) s.method = '跳过';
-      record(s, {id, text, source, events, editing: !!prev});
+      record(s, {id, at, text, source, events, editing: !!prev});
       break;
     }
     case 'resolve':

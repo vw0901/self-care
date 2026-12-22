@@ -85,6 +85,32 @@ test('不将工作时长、购买数量误当消费',()=>{
  assert.equal(log(s,'买了2杯咖啡，一共35元').money,-3500);
  assert.equal(log(s,'花了 3 小时看书').money,0);
 });
+test('千分位金额整笔识别，正常分句和小数精度不受影响',()=>{
+ const s=initial();
+ const l=log(s,'花了2,500元,收入1,234,567.89元，买咖啡12.50元');
+ assert.deepEqual(l.events.map(e=>e.money),[-250000,123456789,-1250]);
+ assert.equal(s.money,0);
+ confirm(s,l);
+ assert.equal(s.money,123205539);
+});
+test('万以上的中文金额及混合数字按位换算',()=>{
+ const l=log(initial(),'收入十万元，收到十二万三千四百五十六元，花了1.2万元，支付2万5千元');
+ assert.deepEqual(l.events.map(e=>e.money),[10000000,12345600,-1200000,-2500000]);
+});
+test('零金额不补成一，区分小数、时刻和数量单位',()=>{
+ const s=initial();
+ assert.equal(log(s,'收入0万元，花了零百元').money,0);
+ const l=log(s,'收入2.3万，花了三点五万元，8点30分开始休息了一点五小时');
+ assert.deepEqual(l.events.map(e=>[e.money,e.minutes]),[[2300000,0],[-3500000,0],[0,90]]);
+ assert.equal(l.events.at(-1).summary,'8点30分开始休息了1.5小时');
+});
+test('小数超过两位的金额不能截取尾数记账',()=>{
+ assert.equal(log(initial(),'买咖啡花了12.345元').money,0);
+});
+test('按金额单位换算到分，空格不拆开数值和单位',()=>{
+ const l=log(initial(),'收入1.234万元，花了0.5 万元，收入0.29元，花了2千米跑步');
+ assert.deepEqual(l.events.map(e=>e.money),[1234000,-500000,29,0]);
+});
 test('明确的第二项支出不应被同类事件静默吞掉',()=>{
  const s=initial();
  const a=log(s,'上午买咖啡12元');confirm(s,a);

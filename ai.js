@@ -81,7 +81,7 @@ export async function analyze(s, text, id, call) {
     return {
       summary: clean(e.summary, 160),
       kind: clean(e.kind || '其他', 30),
-      date: /^\d{4}-\d\d-\d\d$/.test(e.date) ? e.date : s.date,
+      date: typeof e.date === 'string' && /^\d{4}-\d\d-\d\d$/.test(e.date) ? e.date : s.date,
       part: clean(e.part || '', 20),
       state,
       match: matched?.summary || '',

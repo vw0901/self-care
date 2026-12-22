@@ -79,39 +79,51 @@ const rules = [
   [/咖啡|奶茶/, '饮品', 0, 3]
 ];
 
+const unitPlaces = {十: 1, 百: 2, 千: 3, 万: 4};
+const digits = s => s.replace(/[零一二三四五六七八九]/g, c => '零一二三四五六七八九'.indexOf(c));
+
 function numbers(t) {
-  const digits = '零一二三四五六七八九';
-  return t.replaceAll('两', '二').replace(
-    /[零一二三四五六七八九十百千万]+(?=个?半?(小时|分钟?|块|元|公里|千米|次|点))/g,
+  // Normalize grouped numbers before commas are used to separate events.
+  const text = t.replaceAll('两', '二')
+    .replace(/(?<![\d.])\d{1,3}(?:,\d{3})+(?!\d)/g, m => m.replaceAll(',', ''))
+    .replace(/(?<=[\d零一二三四五六七八九])[ \t]+(?=[十百千万])/g, '')
+    .replace(/[\d零一二三四五六七八九]+点[\d零一二三四五六七八九]+(?=[十百千万]?\s*(?:元|块|个?小时))/g,
+      m => digits(m).replace('点', '.'));
+  return text.replace(
+    /(?<![\d.])[\d零一二三四五六七八九十百千万]+(?=\s*个?半?(小时|分钟?|块|元|公里|千米|次|点))/g,
     m => {
-      let v = 0;
-      let a = 0;
-      for (const c of m) {
-        const unit = {十: 10, 百: 100, 千: 1000, 万: 10000}[c];
-        if (unit) {
-          v += (a || 1) * unit;
-          a = 0;
-        } else {
-          a = a * 10 + digits.indexOf(c);
+      const value = digits(m);
+      if (/^\d+$/.test(value)) return value;
+      let total = 0, part = '';
+      for (const c of value) {
+        if (!unitPlaces[c]) {
+          part += c;
+          continue;
         }
+        // 万 scales the whole preceding group, including its tens and hundreds.
+        const unit = 10 ** unitPlaces[c];
+        if (c === '万') total = (total + Number(part || (total ? 0 : 1))) * unit;
+        else total += Number(part || 1) * unit;
+        part = '';
       }
-      return String(v + a);
+      return String(total + Number(part));
     }
   );
 }
 
 function resources(t) {
-  const amount = t.match(/(\d+(?:\.\d{1,2})?)\s*(?:块|元)/) ||
-    t.match(/(?:[¥￥]|(?:花费?|消费|支出|收入|支付|付款|赚|收到|付|工资|红包)了?)\s*(\d+(?:\.\d{1,2})?)(?![\d.]|\s*[个小时分公里千杯份本件次天周])/);
-  const money = amount
-    ? Math.round(Number(amount[1]) * 100) * (/收入|赚|收到|工资|进账|退款|奖金/.test(t) ? 1 : -1)
-    : 0;
+  const amount = t.match(/(?<![\d.])(\d+(?:\.\d+)?)\s*([十百千万]?)(?:块|元)/) ||
+    t.match(/(?:[¥￥]|(?:花费?|消费|支出|收入|支付|付款|赚|收到|付|工资|红包)了?)\s*(\d+(?:\.\d+)?)([十百千万]?)(?![\d.]|\s*[个小时分公里米十百千万杯份本件次天周])/);
+  // Shift the decimal point before conversion to avoid rounding or dropping fractional cents.
+  const cents = amount ? Number(amount[1] + 'e' + (2 + (unitPlaces[amount[2]] ?? 0))) : 0;
+  const money = Number.isSafeInteger(cents) && cents > 0 && cents <= 1e11
+    ? (/收入|赚|收到|工资|进账|退款|奖金/.test(t) ? cents : -cents) : 0;
   const hours = t.match(/(\d+(?:\.\d+)?)\s*个?(半)?小时/);
   const minutes = Math.round(
     (hours ? Number(hours[1]) * 60 + (hours[2] ? 30 : 0) : /半个?小时/.test(t) ? 30 : 0) +
     Number(t.match(/(\d+)\s*分钟/)?.[1] || 0)
   );
-  return {money: Math.abs(money) <= 1e11 ? money : 0, minutes: minutes <= 1440 ? minutes : 0};
+  return {money, minutes: minutes <= 1440 ? minutes : 0};
 }
 
 const partOf = t => t.match(/凌晨|清晨|早上|上午|中午|下午|傍晚|晚上|昨晚|早晨|早饭|晨跑|夜跑/)?.[0]
@@ -200,7 +212,7 @@ function apply(s, e, old = {}) {
   }
 }
 
-export function record(s, {text, id, source, events, editing = false}) {
+export function record(s, {text, id, source, events, editing = false, at = Date.now()}) {
   const old = s.logs.find(l => l.id === id);
   check(editing ? !!old : !old, '记录已保存，请刷新');
   if (old && old.text === text && old.source !== 'pending') return;
@@ -208,7 +220,7 @@ export function record(s, {text, id, source, events, editing = false}) {
     id,
     text,
     source,
-    at: old?.at || Date.now(),
+    at: old?.at ?? at,
     events: [],
     hp: 0,
     mp: 0,
