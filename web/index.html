@@ -9,15 +9,16 @@
 </head>
 <body>
 <canvas id="world" aria-hidden="true"></canvas>
-<main>
- <section id="welcome" class="frame" aria-labelledby="welcomeTitle" hidden>
-  <header><h1><i data-icon="leaf"></i>像素小记</h1>
-   <div id="windowControls">
-    <button id="minimize" aria-label="最小化" title="最小化">−</button>
-    <button id="closeWindow" aria-label="关闭窗口" title="关闭窗口">×</button>
-   </div>
-   <span>本地存档</span>
-  </header>
+<main class="frame">
+ <header id="bar">
+  <h1><i data-icon="leaf"></i><span id="caption">像素小记</span></h1>
+  <div id="zoom" hidden role="group" aria-label="内容缩放">
+   <button data-zoom="-10" aria-label="缩小内容" title="缩小 (Ctrl −)">−</button>
+   <button data-zoom="0" aria-label="还原缩放" title="还原 (Ctrl 0)">100%</button>
+   <button data-zoom="10" aria-label="放大内容" title="放大 (Ctrl +)">＋</button>
+  </div>
+ </header>
+ <section id="welcome" aria-labelledby="welcomeTitle" hidden>
   <div class="intro">
    <canvas id="traveler" width="56" height="58" aria-hidden="true"></canvas>
    <div><h2 id="welcomeTitle">你好，冒险者！</h2>
@@ -32,50 +33,53 @@
   <p id="saveHint">导入前请先关闭旧版，再选择 SQLite 存档文件。<br>原文件会保留，AI 接口需重新设置。</p>
   <p id="saveError" role="alert" hidden></p>
  </section>
- <div id="windows">
-  <div class="pair">
-   <section class="frame hero" aria-label="角色状态">
-    <header><h1><i data-icon="leaf"></i>像素小记</h1>
-     <button id="settings" data-act="settings" title="AI 接口设置"><span id="mode">离线模式</span><i data-icon="gear"></i></button>
-    </header>
-    <div class="pad">
-     <div class="line name"><strong id="name">小满</strong>
-      <button class="label" data-act="init" id="setup">初始评估</button>
-      <button class="mini" data-act="profile" id="profileToggle" aria-expanded="false"><i data-icon="id"></i>个人名片 <b>›</b></button>
-     </div>
-     <div class="meters">
-      <div><i data-icon="heart"></i>HP<div class="track"><div id="hp"></div></div><span><b id="hpNum">70</b>/100</span></div>
-      <div><i data-icon="drop"></i>MP<div class="track"><div id="mp"></div></div><span><b id="mpNum">70</b>/100</span></div>
-     </div>
-     <div class="gear">
-      <div id="left"></div>
-      <div id="stage">
-       <canvas id="actor" width="56" height="58" aria-label="角色，左右拖动转身"></canvas>
-       <button class="turn" data-act="prev" aria-label="向左转">◀</button>
-       <button class="turn next" data-act="next" aria-label="向右转">▶</button>
-       <span id="direction"></span>
-      </div>
-      <div id="right"></div>
-     </div>
-     <div class="line foot"><button data-act="look"><i data-icon="mirror"></i>调整外观</button><span id="mood"></span><button data-act="wardrobe"><i data-icon="chest"></i>装备库</button></div>
+ <div id="windows" hidden>
+  <nav aria-label="功能窗口">
+   <button aria-pressed="false" data-panel="role"><i data-icon="id"></i>角色</button>
+   <button aria-pressed="false" data-panel="log"><i data-icon="journal"></i>日志</button>
+   <button aria-pressed="false" data-panel="settings"><i data-icon="gear"></i>设置</button>
+  </nav>
+  <section class="hero" aria-label="角色状态">
+   <div class="pad">
+    <div class="line name"><strong id="name">小满</strong><span id="mood"></span></div>
+    <div id="stage">
+     <canvas id="actor" width="72" height="58" aria-label="角色，左右拖动转身"></canvas>
+     <button class="turn" data-act="prev" aria-label="向左转">◀</button>
+     <button class="turn next" data-act="next" aria-label="向右转">▶</button>
+     <span id="direction"></span>
     </div>
-   </section>
-   <section id="profile" class="frame" aria-label="个人名片" hidden></section>
-  </div>
-  <section class="frame journal">
-    <div class="line bookbar">
-     <button data-act="toggle" id="logToggle" aria-expanded="true"><i data-icon="journal"></i>事件日志</button>
-     <button data-act="history" id="history">历史记录</button>
-     <button data-act="toggle" id="fold" aria-label="收起日志">−</button>
+    <div class="meters">
+     <div><i data-icon="heart"></i>HP<div class="track"><div id="hp"></div></div><span><b id="hpNum">70</b>/100</span></div>
+     <div><i data-icon="drop"></i>MP<div class="track"><div id="mp"></div></div><span><b id="mpNum">70</b>/100</span></div>
     </div>
-    <div id="writer">
-      <div id="recent"></div>
-      <form id="entry"><textarea id="message" aria-label="写下经历" rows="2" maxlength="1200" placeholder="刚刚发生了什么？" required></textarea><button class="primary" type="submit"><i data-icon="pen"></i>记录</button></form>
-    </div>
+   </div>
   </section>
  </div>
+ <div id="tools" hidden>
+  <section id="role" class="stack" hidden>
+   <div class="row">
+    <button class="plain" data-act="profile" id="profileToggle" aria-expanded="false"><i data-icon="id"></i>个人名片</button>
+    <button class="plain" data-act="init" id="setup">初始评估</button>
+   </div>
+   <section id="profile" aria-label="个人名片" hidden></section>
+   <div class="line rule"><b>当前装备</b><button class="mini" data-act="wardrobe"><i data-icon="chest"></i>装备库</button></div>
+   <div class="gear" id="gear"></div>
+   <button class="plain" data-act="look"><i data-icon="mirror"></i>调整外观</button>
+  </section>
+  <section id="log" hidden>
+   <div class="line"><b>事件日志</b><button class="mini" data-act="history" id="history">历史记录</button></div>
+   <div id="writer">
+    <div id="recent"></div>
+    <form id="entry"><textarea id="message" aria-label="写下经历" rows="2" maxlength="1200" placeholder="刚刚发生了什么？" required></textarea><button class="primary" type="submit"><i data-icon="pen"></i>记录</button></form>
+   </div>
+  </section>
+  <section id="settings" class="stack" hidden>
+   <b id="mode"></b>
+   <button class="plain" data-act="settings"><i data-icon="gear"></i>AI 接口设置</button>
+  </section>
+  <dialog id="modal" aria-labelledby="title"><div class="line"><h2 id="title"></h2><button aria-label="返回" data-act="close">返回</button></div><div id="body"></div></dialog>
+ </div>
 </main>
-<dialog id="modal" aria-labelledby="title"><header><h2 id="title"></h2><button aria-label="关闭" data-act="close">×</button></header><div id="body"></div></dialog>
 <div id="toast" role="status" hidden></div>
 <noscript>请启用 JavaScript 后打开像素小记。</noscript>
 </body></html>

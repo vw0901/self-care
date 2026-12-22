@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {once} from 'node:events';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -11,16 +12,16 @@ if(!process.versions.electron){
   try{
     for(const phase of ['create','resume']){
       const result=spawnSync(electron,[import.meta.filename,'--user-data-dir='+dir,phase],{
-        encoding:'utf8',windowsHide:true,timeout:45000
+        encoding:'utf8',timeout:45000
       });
       if(result.error)throw result.error;
       assert.equal(result.status,0,result.stderr);
       assert.match(result.stdout,new RegExp('OK '+phase),result.stderr);
     }
-    console.log('桌面测试通过：紧凑窗口、日志和名片伸缩、离线建档、初始评估、消费确认、重启恢复、照片发送确认和 AI 故障重试。');
+    console.log('桌面测试通过：侧栏开关、双窗尺寸和缩放同步、吸附与分离、草稿保留、离线建档、初始评估、消费确认、重启恢复、照片发送确认和 AI 故障重试。');
   }finally{rmSync(dir,{recursive:true,force:true,maxRetries:5})}
 }else{
-  const {app,session}=electron;
+  const {app,session,BrowserWindow,screen}=electron;
   const phase=process.argv.at(-1);
   assert(['create','resume'].includes(phase));
   assert(process.argv.includes('--user-data-dir='+app.getPath('userData')));
@@ -39,22 +40,108 @@ if(!process.versions.electron){
     page.once('did-finish-load',async()=>{
       try{
         assert.equal(page.getURL(),'pixel://journal/index.html');
-        const run=fn=>page.executeJavaScript('('+inWindow.toString()+')('+fn.toString()+','+JSON.stringify(phase)+')');
-        await run(exercise);
-        assert.deepEqual(window.getBounds(),window.getContentBounds(),'系统边框占用了卡片以外的空间');
-        assert.equal(window.isResizable(),false);
+        if(!window.isVisible())await once(window,'show');
+        const run=(win,fn)=>win.webContents.executeJavaScript('('+inWindow.toString()+')('+fn.toString()+','+JSON.stringify(phase)+')');
+        assert(window.isResizable()&&window.isMaximizable());
+        await run(window,home);
+        const original=window.getBounds();
+        const choose=async(group,initial=false)=>{
+          if(!initial)await page.executeJavaScript(`document.querySelector('[data-panel=${group}]').click()`);
+          const end=Date.now()+8000;
+          while(Date.now()<end){
+            const side=BrowserWindow.getAllWindows().find(w=>w!==window);
+            if(side?.isVisible()&&await side.webContents.executeJavaScript(`!document.getElementById('${group}').hidden`)){
+              assert.deepEqual(window.getBounds(),original,'切换功能不应移动或缩放人物窗');
+              assert.equal(BrowserWindow.getAllWindows().length,2);
+              assert.equal(await page.executeJavaScript(`document.querySelector('nav [aria-pressed=true]')?.dataset.panel`),group);
+              return side;
+            }
+            await new Promise(resolve=>setTimeout(resolve,50));
+          }
+          throw Error('未打开功能窗口 '+group);
+        };
+        const side=await choose('role',phase==='create');
+        assert.deepEqual(side.getSize(),window.getSize(),'功能窗初始尺寸应与人物窗一致');
+        assert.equal(side.webContents.getURL(),'pixel://journal/index.html?tools');
+        assert(!side.isMaximizable()&&!side.isMinimizable());
+        await run(side,async({el,wait})=>{
+          if(el('#bar button')||navigator.windowControlsOverlay.visible)throw Error('功能窗应只保留可拖动标题');
+          await wait(()=>getComputedStyle(el('#tools')).zoom==='1.1','功能窗未继承人物窗缩放');
+          window.dispatchEvent(new KeyboardEvent('keydown',{key:'-',ctrlKey:true}));
+        });
+        await run(window,async({el,wait})=>{
+          await wait(()=>el('#zoom [data-zoom="0"]').textContent==='100%','功能窗快捷键未同步到人物窗');
+        });
+        await run(side,async({el,wait})=>{
+          await wait(()=>getComputedStyle(el('#tools')).zoom==='1','还原缩放未同步');
+        });
+        const area=screen.getDisplayMatching(original).workArea;
+        if(original.x+original.width+side.getSize()[0]+10<=area.x+area.width){
+          assert(side.getBounds().x>=original.x+original.width,'功能窗口应在人物右侧');
+        }
+        await run(side,role);
+        await run(window,async({el,wait})=>{
+          await wait(()=>el('#name').textContent==='旅人','名片没有同步到人物窗');
+          if(el('#direction').textContent!=='右侧'||el('#modal').open)throw Error('人物展示被更改');
+        });
+        assert.equal(await choose('log'),side);
+        await run(side,async({el,wait})=>{
+          await wait(()=>document.activeElement===el('#message'),'日志未聚焦');
+          el('#message').value='未提交的草稿';
+        });
+        await run(window,async({el,click,wait})=>{
+          await click('[data-zoom="-10"]');
+          await wait(()=>el('#zoom [data-zoom="0"]').textContent==='90%','缩小无效');
+        });
+        await run(side,async({el,wait})=>{
+          await wait(()=>getComputedStyle(el('#tools')).zoom==='0.9','功能窗没有同步缩小');
+        });
+        await run(window,async({el,click,wait})=>{
+          await click('[data-panel=log]');
+          await wait(()=>!el('nav [aria-pressed=true]'),'再点日志应关闭功能窗');
+          await click('[data-zoom="0"]');
+        });
+        assert(!side.isVisible()&&window.isVisible());
+        assert.equal(await choose('role'),side);
+        assert.equal(await choose('log'),side);
+        await run(side,async({el,wait})=>{
+          await wait(()=>getComputedStyle(el('#tools')).zoom==='1','重新打开时未同步缩放');
+        });
+        await run(side,log);
+        await run(side,async({el,click,wait})=>{
+          await click('#history');
+          await wait(()=>el('#modal').open&&el('#body').textContent.includes('花了35元买咖啡'),'历史记录打不开');
+          await click('#modal [data-act=close]');
+        });
         assert.deepEqual(calls,[]);
         if(phase==='resume'){
-          await run(preparePhoto);
+          await choose('settings');
+          await run(side,configure);
+          await choose('role');
+          await run(side,preparePhoto);
           assert.deepEqual(calls,[],'确认之前不得发送照片');
-          await run(confirmAndRetry);
+          await run(side,confirmPhoto);
+          await choose('log');
+          await run(side,retry);
           assert.deepEqual(calls,[
             {url:'https://vision.invalid/v1/chat/completions',model:'vision'},
             {url:'https://text.invalid/v1/chat/completions',model:'text'}
           ]);
         }
+        const hiddenAgain=once(side,'hide');
+        side.close();
+        await hiddenAgain;
+        await run(window,async({el,wait})=>{
+          await wait(()=>!el('nav [aria-pressed=true]'),'系统关闭功能窗后应取消高亮');
+        });
+        window.setSize(380,400);
+        await run(window,async({el,wait})=>{
+          await wait(()=>innerWidth<=380,'人物窗口不能拖小');
+          if(el('#zoom').getBoundingClientRect().right>navigator.windowControlsOverlay.getTitlebarAreaRect().width)throw Error('窄窗口下缩放按钮被挡住');
+        });
+        await docking(window,side,area);
         window.once('closed',()=>console.log('OK '+phase));
-        await page.executeJavaScript("document.getElementById('closeWindow').click()");
+        window.close();
       }catch(error){
         console.error(error);
         app.exit(1);
@@ -80,20 +167,73 @@ async function inWindow(test,phase){
     // Let the click handler finish before simulating another user interaction.
     await new Promise(resolve=>setTimeout(resolve,0));
   }
-  async function fitted(first,last,width=436){
-    const rect=selector=>el(selector).getBoundingClientRect();
-    const zoom=Number(getComputedStyle(document.body).zoom);
-    // Windows rounds fractional DPI sizes to whole physical pixels.
-    const fits=(actual,expected)=>Math.abs(actual-Math.ceil(expected))<=(devicePixelRatio%1?1:0);
-    await wait(()=>rect(first).left===0&&rect(first).top===0&&fits(innerWidth,width*zoom)
-      &&fits(innerWidth,rect(last).right)&&fits(innerHeight,rect(last).bottom+7*zoom),
-      '窗口未贴合卡片 '+first+' / '+last);
-  }
-  await test({el,click,wait,phase,fitted});
+  await test({el,click,wait,phase});
 }
 
-async function preparePhoto({el,click,wait}){
-  await click('#settings');
+async function docking(window,side,area){
+  const [width]=window.getSize();
+  window.setPosition(area.x+area.width-width,area.y);
+  const pos=window.getPosition();
+  await window.webContents.executeJavaScript("document.querySelector('[data-panel=log]').click()");
+  for(let i=0;i<80&&!side.isVisible();i++)await new Promise(resolve=>setTimeout(resolve,50));
+  assert(side.isVisible());
+  assert.deepEqual(window.getPosition(),pos);
+  const box=side.getBounds();
+  assert(box.x>=area.x&&box.x+box.width<=area.x+area.width+1);
+  assert.deepEqual(side.getSize(),window.getSize(),'重新打开时应采用人物窗的新尺寸');
+  if(area.height>=box.height*2+4)assert(box.y>=area.y+box.height,'右侧空间不足时应优先吸附在下方');
+  else if(pos[0]-area.x>=box.width+4)assert(box.x+box.width<=pos[0]);
+
+  // Electron's programmatic moves omit the native drag start/end events.
+  const drag=(x,y)=>{
+    side.emit('will-move');
+    side.setPosition(x,y);
+    side.emit('moved');
+  };
+  window.setBounds({x:area.x+10,y:area.y+10,width:360,height:340});
+  const aligned=async edge=>{
+    for(let i=0;i<60;i++){
+      const a=window.getBounds(),b=side.getBounds();
+      const dx=edge==='right'?a.width+4:0,dy=edge==='bottom'?a.height+4:0;
+      if(Math.abs(b.x-a.x-dx)<=1&&Math.abs(b.y-a.y-dy)<=1&&a.width===b.width&&a.height===b.height)return;
+      await new Promise(resolve=>setTimeout(resolve,30));
+    }
+    assert.fail('未能对齐 '+edge+' '+JSON.stringify([window.getBounds(),side.getBounds()]));
+  };
+  await aligned('right');
+  await window.webContents.executeJavaScript(`(${inWindow})(async({el,wait})=>{
+    await wait(()=>innerWidth<=360&&innerHeight<=340,'未到最小尺寸');
+    if(el('.hero').scrollHeight>el('.hero').clientHeight)throw Error('最小窗口不应截断人物卡');
+  })`);
+  window.setSize(380,360);
+  await aligned('right');
+  if(area.height>=740){
+    drag(area.x+14,area.y+380);
+    await aligned('bottom');
+    window.setPosition(area.x+22,area.y+2);
+    await aligned('bottom');
+  }
+  const a=window.getBounds();
+  drag(a.x+a.width+14,a.y+10);
+  await aligned('right');
+  drag(a.x+105,a.y+65);
+  const free=side.getPosition();
+  window.setPosition(area.x+5,area.y+5);
+  assert.deepEqual(side.getPosition(),free,'拖离后功能窗不应跟随');
+  if(area.height>=740){
+    drag(area.x+12,area.y+360+13);
+    await aligned('bottom');
+    const hidden=once(side,'hide');
+    side.close();
+    await hidden;
+    await window.webContents.executeJavaScript("document.querySelector('[data-panel=role]').click()");
+    for(let i=0;i<80&&!side.isVisible();i++)await new Promise(resolve=>setTimeout(resolve,50));
+    assert(side.isVisible());
+    await aligned('bottom');
+  }
+}
+
+async function configure({el,click,wait}){
   await click('#online');
   await click('#separate');
   for(const type of ['text','vision']){
@@ -102,6 +242,10 @@ async function preparePhoto({el,click,wait}){
   }
   await click('[data-act=store]');
   await wait(()=>!el('#modal').open&&el('#mode').textContent==='AI 模式','未能保存模型设置');
+}
+
+async function preparePhoto({el,click,wait}){
+  if(el('#profile').hidden)await click('#profileToggle');
   const data=new DataTransfer();
   const blob=await new Promise(resolve=>el('#actor').toBlob(resolve));
   data.items.add(new File([blob],'pixel.png',{type:'image/png'}));
@@ -114,10 +258,13 @@ async function preparePhoto({el,click,wait}){
   await wait(()=>!el('#modal').open,'无法取消照片发送');
 }
 
-async function confirmAndRetry({el,click,wait}){
+async function confirmPhoto({el,click,wait}){
   await click('[data-act=generate]');
   await click('[data-act=sendPhoto]');
   await wait(()=>!el('#modal').open,'照片生成角色失败');
+}
+
+async function retry({el,click,wait}){
   el('#message').value='午睡半小时';
   el('#entry').requestSubmit();
   await wait(()=>el('[data-act=local]'),'缺少离线处理选项');
@@ -127,14 +274,30 @@ async function confirmAndRetry({el,click,wait}){
   if(!el('#recent').textContent.includes('30 分钟'))throw Error('离线重试未能解析时间');
 }
 
-async function exercise({phase,el,wait,click,fitted}){
+async function home({phase,el,wait,click}){
   if(typeof window.require!=='undefined'||typeof window.process!=='undefined'||!window.pixelJournal)throw Error('窗口隔离失败');
   if(Object.keys(window.pixelJournal).sort().join(',')!=='open,request')throw Error('页面只应访问存档接口');
   if(performance.getEntriesByType('resource').some(r=>r.name.endsWith('/meadow.js')))throw Error('桌面窗口加载了网页背景');
   if(phase==='create'){
     await wait(()=>!el('#welcome').hidden,'缺少首次选择');
-    await fitted('#welcome','#welcome');
     await click('#createSave');
+  }
+  await wait(()=>!el('#windows').hidden,'人物未显示');
+  if(el('#world')||el('#tools').getClientRects().length||el('#modal').open)throw Error('人物窗应只显示人物和侧栏');
+  if(!navigator.windowControlsOverlay.visible)throw Error('未启用系统窗口按钮');
+  const width=el('#actor').getBoundingClientRect().width;
+  await click('[data-zoom="-10"]');
+  if(el('#actor').getBoundingClientRect().width>=width)throw Error('缩小无效');
+  window.dispatchEvent(new KeyboardEvent('keydown',{key:'0',ctrlKey:true}));
+  if(el('#actor').getBoundingClientRect().width!==width)throw Error('缩放未复原');
+  await click('[data-zoom="10"]');
+  if(el('#actor').getBoundingClientRect().width<=width)throw Error('放大无效');
+  await click('[data-act=next]');
+}
+
+async function role({phase,el,wait,click}){
+  if(!el('#windows').hidden)throw Error('功能窗不应重复显示人物');
+  if(phase==='create'){
     await wait(()=>el('[data-act=quiz]'),'缺少初始评估');
     await click('[data-act=quiz]');
     await wait(()=>el('[data-act=score]'),'问卷未打开');
@@ -145,39 +308,30 @@ async function exercise({phase,el,wait,click,fitted}){
     await wait(()=>el('#recent').textContent.includes('花了35元买咖啡'),'没有恢复上次日志');
     if(!el('#welcome').hidden||el('#recent .prompt'))throw Error('重复建档或重复确认');
   }
-  if(el('#world')?.getClientRects().length||!el('#writer').hidden||el('#logToggle').ariaExpanded!=='false')throw Error('桌面启动时应只显示卡片和折叠的日志');
-  await fitted('.hero','.journal');
-  const folded=innerHeight;
-  const origin=[screenX,screenY];
-  await click('#fold');
-  await fitted('.hero','.journal');
-  if(el('#writer').hidden||el('#logToggle').ariaExpanded!=='true'||innerHeight<=folded||document.activeElement!==el('#message'))throw Error('日志展开失败');
-  await click('#logToggle');
-  await fitted('.hero','.journal');
-  if(!el('#writer').hidden||folded!==innerHeight)throw Error('日志收起后窗口未复原 '+folded+' → '+innerHeight);
-  if(Math.abs(screenX-origin[0])>1||Math.abs(screenY-origin[1])>1)throw Error('日志收起后窗口移位');
-  await click('#fold');
   await click('#profileToggle');
   await wait(()=>el('#money'),'个人名片未打开');
-  await fitted('.hero','.journal',730);
   await click('#profile [data-act=profile]');
-  await fitted('.hero','.journal');
   await click('#profileToggle');
-  await fitted('.hero','.journal',730);
   if(phase==='create'){
-    await click('#left [data-key="0"]');
+    await click('#gear [data-key="0"]');
     await click('[data-act=wear][data-key=cap]');
-    await wait(()=>!el('#modal').open&&el('#left [title=棒球帽]'),'装备后角色未刷新');
-    await click('#left [title=棒球帽]');
+    await wait(()=>!el('#modal').open&&el('#gear [title=棒球帽]'),'装备后角色未刷新');
+    await click('#gear [title=棒球帽]');
     if(!el('[data-key=cap].chosen'))throw Error('装备库未同步已穿戴的物品');
     await click('#modal [data-act=close]');
+    el('#nickname').value='旅人';
     el('#money').value='500';
     await click('[data-act=saveProfile]');
     await wait(()=>el('#balance').textContent.includes('500.00'),'余额设置失败');
+  }else if(!el('#gear [title=棒球帽]'))throw Error('重启后未恢复装备');
+}
+
+async function log({el,phase,click,wait}){
+  if(el('#message').value!=='未提交的草稿')throw Error('日志草稿丢失');
+  if(phase==='create'){
     el('#message').value='花了35元买咖啡，看了两小时工作资料';
     el('#entry').requestSubmit();
     await wait(()=>el('[data-act=confirm]'),'缺少消费确认');
-    await fitted('.hero','.journal',730);
     const confirm=el('[data-act=confirm]').getBoundingClientRect();
     if(confirm.bottom>el('#recent').getBoundingClientRect().bottom+1||el('#entry').getBoundingClientRect().bottom>innerHeight)throw Error('确认区或输入框被截断');
     if(!el('#balance').textContent.includes('500.00'))throw Error('提前扣款');
@@ -187,7 +341,7 @@ async function exercise({phase,el,wait,click,fitted}){
     await new Promise(resolve=>setTimeout(resolve,250));
     if(el(time).checked)throw Error('重新获得焦点时误选了已取消的时间扣除');
     await click('[data-act=confirm]');
-  }else if(!el('#left [title=棒球帽]'))throw Error('重启后未恢复装备');
+  }
   await wait(()=>el('#balance').textContent.includes('465.00')&&!el('#recent .prompt'),'核对余额失败');
   if(!el('#available').textContent.startsWith('4 小时'))throw Error('误扣空闲时间');
   if(el('#mode').textContent!=='离线模式')throw Error('默认设置错误');

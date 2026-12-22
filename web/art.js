@@ -159,6 +159,16 @@ export function sprite(canvas,degrees,frame,state,equipment){
      if(!back){R(col,side?1:-10,7,side?13:20);R('w',side?4:-1,3,3,2)}
    }
   }
+  stage.save()
+  if(canvas.width===72){
+   // Extend only the landscape for the wide home card. Portraits stay square.
+   stage.save()
+   stage.translate(72,0);stage.scale(-1,1)
+   stage.drawImage(bg,0,0,8,58,64,0,8,58)
+   stage.drawImage(bg,48,0,8,58,0,0,8,58)
+   stage.restore()
+   stage.translate(8,0)
+  }
   stage.drawImage(bg,0,0)
   if(happy&&!blink){
    stage.fillStyle='#fff9bc'
@@ -172,4 +182,5 @@ export function sprite(canvas,degrees,frame,state,equipment){
   stage.fillStyle=colors.o
   for(let i=3;i<data.length;i+=4)if(data[i]){let x=(i>>2)%56,y=Math.floor(i/224);stage.fillRect(x-1,y,3,1);stage.fillRect(x,y-1,1,3)}
   stage.drawImage(pic,0,0);stage.restore()
+  stage.restore()
  }
